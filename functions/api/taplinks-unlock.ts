@@ -1,6 +1,8 @@
 import { jsonResponse } from '../_lib/security';
 import {
   ensureTapLinksTables,
+  recordTapLinkEvent,
+  resolveVisitorKey,
   TapLinkRow,
   validateDestinationUrl,
 } from '../_lib/taplinks';
@@ -39,9 +41,14 @@ export const onRequestPost: PagesHandler = async ({ request, env }) => {
     return jsonResponse({ error: 'Destination URL is no longer valid.' }, 400);
   }
 
-  await env.DB.prepare('UPDATE taplinks SET unlocks = unlocks + 1 WHERE code = ?')
-    .bind(code)
-    .run();
+  const initData = typeof body.initData === 'string' ? body.initData : '';
+  const visitorId = typeof body.visitor_id === 'string' ? body.visitor_id : '';
+  const visitorKey = await resolveVisitorKey(env, request, initData, visitorId);
+
+  await Promise.all([
+    env.DB.prepare('UPDATE taplinks SET unlocks = unlocks + 1 WHERE code = ?').bind(code).run(),
+    recordTapLinkEvent(env.DB, row.code, 'unlock', visitorKey),
+  ]);
 
   return jsonResponse({
     ok: true,

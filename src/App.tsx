@@ -1121,7 +1121,15 @@ export default function App() {
       <TapLinkUnlockView
         code={unlockTapLinkCode}
         appConfig={appConfig}
-        onExitToApp={() => {
+        tgContext={tgContext}
+        onOpenEarn={() => {
+          if (typeof window !== 'undefined' && window.location.pathname.startsWith('/l/')) {
+            window.history.pushState({}, '', '/taplinks');
+          }
+          setUnlockTapLinkCode('');
+          setView('taplinks');
+        }}
+        onOpenEditor={() => {
           if (typeof window !== 'undefined' && window.location.pathname.startsWith('/l/')) {
             window.history.pushState({}, '', '/');
           }

@@ -120,6 +120,32 @@ export async function ensureTapLinksTables(db: D1Database): Promise<void> {
       )`
     )
     .run();
+
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS taplink_events (
+        id TEXT PRIMARY KEY,
+        code TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        visitor_key TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      )`
+    )
+    .run();
+
+  await db
+    .prepare(
+      `CREATE INDEX IF NOT EXISTS idx_taplink_events_type_time
+       ON taplink_events (event_type, created_at)`
+    )
+    .run();
+
+  await db
+    .prepare(
+      `CREATE INDEX IF NOT EXISTS idx_taplink_events_type_visitor
+       ON taplink_events (event_type, visitor_key)`
+    )
+    .run();
 }
 
 function toHex(buf: ArrayBuffer | Uint8Array): string {
@@ -372,6 +398,58 @@ export function computeEarningsUsd(verifiedAdViews: number, cpmUsd: number): num
   const safeViews = Math.max(0, Number(verifiedAdViews) || 0);
   const raw = (safeViews / 1000) * cpmUsd;
   return Math.floor(raw * 10000) / 10000;
+}
+
+export async function resolveVisitorKey(
+  env: Env,
+  request: Request,
+  initDataRaw = '',
+  fallbackVisitorId = ''
+): Promise<string> {
+  const initData = (initDataRaw || request.headers.get('X-Telegram-Init-Data') || '').trim();
+  if (initData) {
+    const botToken = await getEffectiveBotToken(env);
+    if (botToken) {
+      const verified = await verifyTelegramInitData(initData, botToken);
+      if (verified) {
+        return `tg_${verified.telegramId}`;
+      }
+    }
+  }
+
+  const cleanVisitorId = (fallbackVisitorId || request.headers.get('X-Visitor-Id') || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 64);
+  if (/^vis_[a-zA-Z0-9_-]{8,48}$/.test(cleanVisitorId)) {
+    const hashed = await sha256Hex(cleanVisitorId);
+    return `web_${hashed.slice(0, 20)}`;
+  }
+
+  const ip =
+    request.headers.get('CF-Connecting-IP') ||
+    request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
+    'unknown';
+  const ua = (request.headers.get('User-Agent') || '').slice(0, 120);
+  const fp = await sha256Hex(`${ip}|${ua}`);
+  return `fp_${fp.slice(0, 20)}`;
+}
+
+export async function recordTapLinkEvent(
+  db: D1Database,
+  code: string,
+  eventType: 'visit' | 'unlock',
+  visitorKey: string
+): Promise<void> {
+  const now = Date.now();
+  const id = `ev_${now.toString(36)}_${generateShortCode(6)}`;
+  await db
+    .prepare(
+      `INSERT INTO taplink_events (id, code, event_type, visitor_key, created_at)
+       VALUES (?, ?, ?, ?, ?)`
+    )
+    .bind(id, code, eventType, visitorKey, now)
+    .run();
 }
 
 export function buildTapLinkUrls(

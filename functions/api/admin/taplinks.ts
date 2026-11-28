@@ -24,13 +24,34 @@ export const onRequestGet: PagesHandler = async ({ request, env }) => {
   const origin = new URL(request.url).origin;
   const baseCfg = await getTapLinkBaseConfig(env.DB);
 
-  const [statsRow, keysRes, linksRes, payoutsRes] = await Promise.all([
+  const since24h = Date.now() - 24 * 60 * 60 * 1000;
+
+  const [statsRow, eventStatsRow, keysRes, linksRes, payoutsRes] = await Promise.all([
     env.DB.prepare(
       `SELECT COUNT(*) as total_links,
               COALESCE(SUM(clicks), 0) as total_clicks,
               COALESCE(SUM(unlocks), 0) as total_unlocks
        FROM taplinks`
     ).first<{ total_links: number; total_clicks: number; total_unlocks: number }>(),
+    env.DB.prepare(
+      `SELECT
+         COUNT(DISTINCT CASE WHEN event_type = 'visit' THEN visitor_key END) as unique_visitors_total,
+         COUNT(DISTINCT CASE WHEN event_type = 'unlock' THEN visitor_key END) as unique_ad_watchers_total,
+         COALESCE(SUM(CASE WHEN event_type = 'visit' AND created_at >= ? THEN 1 ELSE 0 END), 0) as visits_today,
+         COALESCE(SUM(CASE WHEN event_type = 'unlock' AND created_at >= ? THEN 1 ELSE 0 END), 0) as ads_watched_today,
+         COUNT(DISTINCT CASE WHEN event_type = 'visit' AND created_at >= ? THEN visitor_key END) as unique_visitors_today,
+         COUNT(DISTINCT CASE WHEN event_type = 'unlock' AND created_at >= ? THEN visitor_key END) as unique_ad_watchers_today
+       FROM taplink_events`
+    )
+      .bind(since24h, since24h, since24h, since24h)
+      .first<{
+        unique_visitors_total: number;
+        unique_ad_watchers_total: number;
+        visits_today: number;
+        ads_watched_today: number;
+        unique_visitors_today: number;
+        unique_ad_watchers_today: number;
+      }>(),
     env.DB.prepare(
       `SELECT id, name, contact_note, key_prefix, status, daily_limit, links_created, last_used_at, created_at
        FROM taplink_api_keys
@@ -106,6 +127,12 @@ export const onRequestGet: PagesHandler = async ({ request, env }) => {
       pendingPayoutsUsd: Number(
         pendingPayouts.reduce((sum, p) => sum + p.amount_usd, 0).toFixed(2)
       ),
+      uniqueVisitorsTotal: Number(eventStatsRow?.unique_visitors_total) || 0,
+      uniqueAdWatchersTotal: Number(eventStatsRow?.unique_ad_watchers_total) || 0,
+      visitsToday: Number(eventStatsRow?.visits_today) || 0,
+      adsWatchedToday: Number(eventStatsRow?.ads_watched_today) || 0,
+      uniqueVisitorsToday: Number(eventStatsRow?.unique_visitors_today) || 0,
+      uniqueAdWatchersToday: Number(eventStatsRow?.unique_ad_watchers_today) || 0,
     },
     apiKeys,
     recentLinks,

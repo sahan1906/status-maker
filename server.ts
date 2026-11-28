@@ -60,10 +60,18 @@ interface LocalTapLinkPayout {
   updated_at: number;
 }
 
+interface LocalTapLinkEvent {
+  code: string;
+  event_type: 'visit' | 'unlock';
+  visitor_key: string;
+  created_at: number;
+}
+
 const usersMap = new Map<string, LocalUser>();
 const tapLinksMap = new Map<string, LocalTapLink>();
 const tapLinkKeysMap = new Map<string, LocalTapLinkKey>();
 const tapLinkPayoutsMap = new Map<string, LocalTapLinkPayout>();
+const tapLinkEvents: LocalTapLinkEvent[] = [];
 const settingsMap = new Map<string, string>([
   ['site_name', 'ReelCraft'],
   ['watermark_text', 'ReelCraft'],
@@ -607,6 +615,11 @@ async function startServer() {
         return;
       }
       row.clicks += 1;
+      const rawVis = String(req.query.visitor_id || req.headers['x-visitor-id'] || '').trim();
+      const visKey = rawVis
+        ? `web_${sha256Node(rawVis).slice(0, 16)}`
+        : `fp_${sha256Node(`${req.ip || 'local'}|${req.headers['user-agent'] || ''}`).slice(0, 16)}`;
+      tapLinkEvents.push({ code: row.code, event_type: 'visit', visitor_key: visKey, created_at: Date.now() });
       res.json({
         ok: true,
         link: {
@@ -725,6 +738,11 @@ async function startServer() {
       return;
     }
     row.unlocks += 1;
+    const rawVis = String(req.body?.visitor_id || req.headers['x-visitor-id'] || '').trim();
+    const visKey = rawVis
+      ? `web_${sha256Node(rawVis).slice(0, 16)}`
+      : `fp_${sha256Node(`${req.ip || 'local'}|${req.headers['user-agent'] || ''}`).slice(0, 16)}`;
+    tapLinkEvents.push({ code: row.code, event_type: 'unlock', visitor_key: visKey, created_at: Date.now() });
     res.json({
       ok: true,
       code: row.code,
@@ -998,6 +1016,28 @@ async function startServer() {
       return b.created_at - a.created_at;
     });
     const pendingPayouts = payouts.filter((p) => p.status === 'pending');
+    const since24h = Date.now() - 24 * 60 * 60 * 1000;
+    const visitVisitorsAll = new Set<string>();
+    const unlockVisitorsAll = new Set<string>();
+    const visitVisitorsToday = new Set<string>();
+    const unlockVisitorsToday = new Set<string>();
+    let visitsToday = 0;
+    let adsWatchedToday = 0;
+    for (const ev of tapLinkEvents) {
+      if (ev.event_type === 'visit') {
+        visitVisitorsAll.add(ev.visitor_key);
+        if (ev.created_at >= since24h) {
+          visitsToday += 1;
+          visitVisitorsToday.add(ev.visitor_key);
+        }
+      } else {
+        unlockVisitorsAll.add(ev.visitor_key);
+        if (ev.created_at >= since24h) {
+          adsWatchedToday += 1;
+          unlockVisitorsToday.add(ev.visitor_key);
+        }
+      }
+    }
 
     res.json({
       ok: true,
@@ -1009,6 +1049,12 @@ async function startServer() {
         activeKeys: keys.filter((k) => k.status === 'active').length,
         pendingPayoutsCount: pendingPayouts.length,
         pendingPayoutsUsd: Number(pendingPayouts.reduce((s, p) => s + p.amount_usd, 0).toFixed(2)),
+        uniqueVisitorsTotal: visitVisitorsAll.size,
+        uniqueAdWatchersTotal: unlockVisitorsAll.size,
+        visitsToday,
+        adsWatchedToday,
+        uniqueVisitorsToday: visitVisitorsToday.size,
+        uniqueAdWatchersToday: unlockVisitorsToday.size,
       },
       apiKeys: keys.map((k) => ({
         id: k.id,

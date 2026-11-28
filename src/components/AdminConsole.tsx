@@ -24,6 +24,7 @@ import {
   ShieldOff,
   Trash2,
   Upload,
+  Users,
   Wallet,
   Webhook,
   XCircle,
@@ -80,6 +81,12 @@ interface AdminTapLinkStats {
   activeKeys: number;
   pendingPayoutsCount?: number;
   pendingPayoutsUsd?: number;
+  uniqueVisitorsTotal?: number;
+  uniqueAdWatchersTotal?: number;
+  visitsToday?: number;
+  adsWatchedToday?: number;
+  uniqueVisitorsToday?: number;
+  uniqueAdWatchersToday?: number;
 }
 
 interface AdminTapLinkPayoutItem {
@@ -247,6 +254,12 @@ export function AdminConsole({ onExitToApp, onConfigUpdated }: AdminConsoleProps
     activeKeys: 0,
     pendingPayoutsCount: 0,
     pendingPayoutsUsd: 0,
+    uniqueVisitorsTotal: 0,
+    uniqueAdWatchersTotal: 0,
+    visitsToday: 0,
+    adsWatchedToday: 0,
+    uniqueVisitorsToday: 0,
+    uniqueAdWatchersToday: 0,
   });
   const [tapLinkKeys, setTapLinkKeys] = useState<AdminTapLinkKeyItem[]>([]);
   const [tapLinkRecent, setTapLinkRecent] = useState<AdminTapLinkItem[]>([]);
@@ -1170,6 +1183,67 @@ export function AdminConsole({ onExitToApp, onConfigUpdated }: AdminConsoleProps
                 <p className="mt-2 text-3xl font-bold font-mono tabular-nums text-white">
                   {stats.activeToday.toLocaleString()}
                 </p>
+              </div>
+            </div>
+
+            {/* Shortlink & Ad Traffic Overview */}
+            <div className="rounded-2xl bg-[#111114] border border-white/10 p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                    <Users className="w-4 h-4 text-amber-400" />
+                    <span>Shortlink Audience &amp; Ad Traffic</span>
+                  </h2>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Real users arriving via TapLinks shortlinks and watching ads inside your Mini App.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('taplinks')}
+                  className="text-xs font-medium text-zinc-300 hover:text-white transition"
+                >
+                  Open TapLinks →
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="rounded-xl bg-[#08080A] border border-white/[0.08] p-4">
+                  <p className="text-xs text-zinc-400">Ads Watched Today (24h)</p>
+                  <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-amber-400">
+                    {(tapLinkStats.adsWatchedToday || 0).toLocaleString()}
+                  </p>
+                  <p className="mt-1 text-[11px] text-zinc-500 font-mono tabular-nums">
+                    {(tapLinkStats.uniqueAdWatchersToday || 0).toLocaleString()} unique watchers
+                  </p>
+                </div>
+                <div className="rounded-xl bg-[#08080A] border border-white/[0.08] p-4">
+                  <p className="text-xs text-zinc-400">Users via Shortlinks</p>
+                  <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-white">
+                    {(tapLinkStats.uniqueVisitorsTotal || 0).toLocaleString()}
+                  </p>
+                  <p className="mt-1 text-[11px] text-zinc-500 font-mono tabular-nums">
+                    {tapLinkStats.totalClicks.toLocaleString()} total visits
+                  </p>
+                </div>
+                <div className="rounded-xl bg-[#08080A] border border-white/[0.08] p-4">
+                  <p className="text-xs text-zinc-400">Users Who Watched Ads</p>
+                  <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-emerald-400">
+                    {(tapLinkStats.uniqueAdWatchersTotal || 0).toLocaleString()}
+                  </p>
+                  <p className="mt-1 text-[11px] text-zinc-500 font-mono tabular-nums">
+                    {tapLinkStats.totalUnlocks.toLocaleString()} total ad unlocks
+                  </p>
+                </div>
+                <div className="rounded-xl bg-[#08080A] border border-white/[0.08] p-4">
+                  <p className="text-xs text-zinc-400">Shortlink Visitors (24h)</p>
+                  <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-white">
+                    {(tapLinkStats.uniqueVisitorsToday || 0).toLocaleString()}
+                  </p>
+                  <p className="mt-1 text-[11px] text-zinc-500 font-mono tabular-nums">
+                    {(tapLinkStats.visitsToday || 0).toLocaleString()} link opens today
+                  </p>
+                </div>
               </div>
             </div>
 
@@ -2316,6 +2390,69 @@ export function AdminConsole({ onExitToApp, onConfigUpdated }: AdminConsoleProps
                     <span className="text-xs font-mono tabular-nums text-zinc-400">
                       ({tapLinkStats.pendingPayoutsCount || 0})
                     </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Shortlink Audience & Daily Ad Traffic */}
+              <div className="rounded-2xl bg-[#111114] border border-white/10 p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                      <Users className="w-4 h-4 text-amber-400" />
+                      <span>Shortlink Audience &amp; Daily Ads Watched</span>
+                    </h2>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Unique people who arrived through shortlinks and completed ads (tracked live from D1 events).
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="rounded-xl bg-[#08080A] border border-white/[0.08] p-4">
+                    <p className="text-xs text-zinc-400">Ads Watched Today (24h)</p>
+                    <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-amber-400">
+                      {(tapLinkStats.adsWatchedToday || 0).toLocaleString()}
+                    </p>
+                    <p className="mt-1 text-[11px] text-zinc-500 font-mono tabular-nums">
+                      {(tapLinkStats.uniqueAdWatchersToday || 0).toLocaleString()} unique users today
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-[#08080A] border border-white/[0.08] p-4">
+                    <p className="text-xs text-zinc-400">Total Users via Shortlinks</p>
+                    <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-white">
+                      {(tapLinkStats.uniqueVisitorsTotal || 0).toLocaleString()}
+                    </p>
+                    <p className="mt-1 text-[11px] text-zinc-500 font-mono tabular-nums">
+                      Distinct visitors all-time
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-[#08080A] border border-white/[0.08] p-4">
+                    <p className="text-xs text-zinc-400">Users Who Watched Ads</p>
+                    <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-emerald-400">
+                      {(tapLinkStats.uniqueAdWatchersTotal || 0).toLocaleString()}
+                    </p>
+                    <p className="mt-1 text-[11px] text-zinc-500 font-mono tabular-nums">
+                      {(tapLinkStats.uniqueVisitorsTotal || 0) > 0
+                        ? `${Math.min(
+                            100,
+                            Math.round(
+                              ((tapLinkStats.uniqueAdWatchersTotal || 0) /
+                                (tapLinkStats.uniqueVisitorsTotal || 1)) *
+                                100
+                            )
+                          )}% ad completion`
+                        : '0% ad completion'}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-[#08080A] border border-white/[0.08] p-4">
+                    <p className="text-xs text-zinc-400">Shortlink Visitors (24h)</p>
+                    <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-white">
+                      {(tapLinkStats.uniqueVisitorsToday || 0).toLocaleString()}
+                    </p>
+                    <p className="mt-1 text-[11px] text-zinc-500 font-mono tabular-nums">
+                      {(tapLinkStats.visitsToday || 0).toLocaleString()} visits in 24h
+                    </p>
                   </div>
                 </div>
               </div>

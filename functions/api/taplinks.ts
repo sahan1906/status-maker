@@ -5,7 +5,9 @@ import {
   ensureTapLinksTables,
   extractDestinationHost,
   getTapLinkBaseConfig,
+  recordTapLinkEvent,
   resolveCreatorIdentity,
+  resolveVisitorKey,
   sanitizeAlias,
   sanitizeTitle,
   TapLinkRow,
@@ -40,10 +42,13 @@ export const onRequestGet: PagesHandler = async ({ request, env }) => {
       return jsonResponse({ error: 'TapLink not found or expired.' }, 404);
     }
 
-    // Record page visit click
-    await env.DB.prepare('UPDATE taplinks SET clicks = clicks + 1 WHERE code = ?')
-      .bind(code)
-      .run();
+    // Record page visit click + unique visitor event
+    const visitorIdParam = (url.searchParams.get('visitor_id') || '').trim();
+    const visitorKey = await resolveVisitorKey(env, request, initDataHeader, visitorIdParam);
+    await Promise.all([
+      env.DB.prepare('UPDATE taplinks SET clicks = clicks + 1 WHERE code = ?').bind(code).run(),
+      recordTapLinkEvent(env.DB, row.code, 'visit', visitorKey),
+    ]);
 
     const urls = buildTapLinkUrls(row.code, url.origin, baseCfg.botUsername, baseCfg.miniAppShortName);
 

@@ -3,17 +3,23 @@ import {
   ArrowRight,
   CheckCircle2,
   ExternalLink,
+  Film,
   Globe,
   Loader2,
   Play,
   ShieldCheck,
+  Wallet,
 } from 'lucide-react';
 import {
   PublicAppConfig,
   runTapLinkAd,
   shouldTriggerTapLinkAd,
 } from '../lib/adNetworks';
-import { haptic, openVerifiedDestinationUrl } from '../lib/telegram';
+import {
+  haptic,
+  openVerifiedDestinationUrl,
+  TelegramContextInfo,
+} from '../lib/telegram';
 
 interface TapLinkMeta {
   code: string;
@@ -26,7 +32,28 @@ interface TapLinkMeta {
 interface TapLinkUnlockViewProps {
   code: string;
   appConfig: PublicAppConfig;
-  onExitToApp: () => void;
+  tgContext: TelegramContextInfo;
+  onOpenEarn: () => void;
+  onOpenEditor: () => void;
+}
+
+const VISITOR_ID_STORAGE_KEY = 'reelcraft_visitor_id_v1';
+
+function getOrCreateVisitorId(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const existing = window.localStorage.getItem(VISITOR_ID_STORAGE_KEY);
+    if (existing && /^vis_[a-zA-Z0-9_-]{8,48}$/.test(existing)) return existing;
+    const bytes = crypto.getRandomValues(new Uint8Array(8));
+    const hex = Array.from(bytes)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    const created = `vis_${hex}`;
+    window.localStorage.setItem(VISITOR_ID_STORAGE_KEY, created);
+    return created;
+  } catch {
+    return '';
+  }
 }
 
 function isSafeHttpUrl(raw: string): boolean {
@@ -41,7 +68,9 @@ function isSafeHttpUrl(raw: string): boolean {
 export function TapLinkUnlockView({
   code,
   appConfig,
-  onExitToApp,
+  tgContext,
+  onOpenEarn,
+  onOpenEditor,
 }: TapLinkUnlockViewProps) {
   const [loading, setLoading] = useState(true);
   const [meta, setMeta] = useState<TapLinkMeta | null>(null);
@@ -59,7 +88,16 @@ export function TapLinkUnlockView({
     setUnlockedUrl(null);
     setStatusMessage(null);
 
-    fetch(`/api/taplinks?code=${encodeURIComponent(code)}`, { cache: 'no-store' })
+    const visitorId = getOrCreateVisitorId();
+    const params = new URLSearchParams({ code });
+    if (visitorId) params.set('visitor_id', visitorId);
+
+    const headers: Record<string, string> = {};
+    if (tgContext.initData) {
+      headers['X-Telegram-Init-Data'] = tgContext.initData;
+    }
+
+    fetch(`/api/taplinks?${params.toString()}`, { cache: 'no-store', headers })
       .then(async (res) => {
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
@@ -85,7 +123,7 @@ export function TapLinkUnlockView({
     return () => {
       cancelled = true;
     };
-  }, [code]);
+  }, [code, tgContext.initData]);
 
   const hasAdGate = shouldTriggerTapLinkAd(appConfig);
 
@@ -104,10 +142,15 @@ export function TapLinkUnlockView({
         }
       }
 
+      const visitorId = getOrCreateVisitorId();
       const res = await fetch('/api/taplinks-unlock', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: meta.code }),
+        body: JSON.stringify({
+          code: meta.code,
+          initData: tgContext.initData || '',
+          visitor_id: visitorId,
+        }),
       });
 
       const data = (await res.json().catch(() => ({}))) as {
@@ -138,16 +181,30 @@ export function TapLinkUnlockView({
   };
 
   return (
-    <div className="min-h-[100dvh] bg-[#08080A] text-zinc-100 flex flex-col items-center justify-between px-4 py-8">
-      <header className="w-full max-w-md flex items-center justify-between">
+    <div className="min-h-[100dvh] bg-[#08080A] text-zinc-100 flex flex-col items-center justify-between px-4 py-6 sm:py-8">
+      <header className="w-full max-w-md flex items-center justify-between gap-3">
         <button
           type="button"
-          onClick={onExitToApp}
-          className="text-sm font-bold tracking-tight text-white hover:text-zinc-300 transition"
+          onClick={() => {
+            haptic('light');
+            onOpenEditor();
+          }}
+          className="min-h-[40px] text-sm font-bold tracking-tight text-white hover:text-zinc-300 transition"
         >
           {appConfig.site_name}
         </button>
-        <span className="text-xs font-mono text-zinc-500">TapLinks</span>
+
+        <button
+          type="button"
+          onClick={() => {
+            haptic('light');
+            onOpenEarn();
+          }}
+          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-medium text-zinc-200 hover:bg-white/10 hover:text-white inline-flex items-center gap-1.5 transition"
+        >
+          <Wallet className="w-3.5 h-3.5 text-zinc-400" />
+          <span>Earn</span>
+        </button>
       </header>
 
       <main className="w-full max-w-md my-auto py-8">
@@ -166,7 +223,7 @@ export function TapLinkUnlockView({
             </div>
             <button
               type="button"
-              onClick={onExitToApp}
+              onClick={onOpenEditor}
               className="w-full min-h-[46px] px-4 text-sm font-semibold rounded-xl bg-white text-[#08080A] hover:bg-zinc-200 transition"
             >
               Open {appConfig.site_name}
@@ -257,13 +314,17 @@ export function TapLinkUnlockView({
         )}
       </main>
 
-      <footer className="w-full max-w-md text-center">
+      <footer className="w-full max-w-md pt-3 border-t border-white/[0.06] flex items-center justify-center">
         <button
           type="button"
-          onClick={onExitToApp}
-          className="min-h-[40px] px-3 text-xs font-medium text-zinc-400 hover:text-white transition"
+          onClick={() => {
+            haptic('light');
+            onOpenEditor();
+          }}
+          className="min-h-[42px] px-4 py-2 rounded-xl bg-white/[0.04] border border-white/10 text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/[0.08] inline-flex items-center gap-2 transition"
         >
-          Explore Templates &amp; Edits on {appConfig.site_name} →
+          <Film className="w-3.5 h-3.5 text-zinc-400" />
+          <span>Edit Videos</span>
         </button>
       </footer>
     </div>
