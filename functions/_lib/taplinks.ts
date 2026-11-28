@@ -1,5 +1,10 @@
-import { constantTimeEqual, getAllSettingsMap } from './security';
-import { D1Database } from './types';
+import {
+  constantTimeEqual,
+  getAllSettingsMap,
+  getEffectiveBotToken,
+  verifyTelegramInitData,
+} from './security';
+import { D1Database, Env } from './types';
 
 export interface TapLinkRow {
   id: string;
@@ -26,6 +31,27 @@ export interface TapLinkApiKeyRow {
   last_used_at: number | null;
   created_at: number;
 }
+
+export type PayoutMethod = 'upi' | 'usdt_ton' | 'telegram_stars';
+export type PayoutStatus = 'pending' | 'paid' | 'rejected';
+
+export interface TapLinkPayoutRow {
+  id: string;
+  creator_ref: string;
+  creator_name: string;
+  method: PayoutMethod;
+  destination: string;
+  amount_usd: number;
+  views_snapshot: number;
+  cpm_snapshot: number;
+  status: PayoutStatus;
+  admin_note: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export const MIN_PAYOUT_USD = 5;
+export const PAYOUT_DAY_OF_MONTH = 10;
 
 const RESERVED_ALIASES = new Set([
   'admin',
@@ -72,6 +98,25 @@ export async function ensureTapLinksTables(db: D1Database): Promise<void> {
         links_created INTEGER NOT NULL DEFAULT 0,
         last_used_at INTEGER,
         created_at INTEGER NOT NULL
+      )`
+    )
+    .run();
+
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS taplink_payouts (
+        id TEXT PRIMARY KEY,
+        creator_ref TEXT NOT NULL,
+        creator_name TEXT NOT NULL DEFAULT '',
+        method TEXT NOT NULL,
+        destination TEXT NOT NULL,
+        amount_usd REAL NOT NULL,
+        views_snapshot INTEGER NOT NULL DEFAULT 0,
+        cpm_snapshot REAL NOT NULL DEFAULT 1.5,
+        status TEXT NOT NULL DEFAULT 'pending',
+        admin_note TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
       )`
     )
     .run();
@@ -212,17 +257,121 @@ export function sanitizeTitle(raw: unknown): string {
   return raw.replace(/\s+/g, ' ').trim().slice(0, 90);
 }
 
+export function clampCpmUsd(raw: unknown): number {
+  const n = Number.parseFloat(String(raw ?? '1.5'));
+  if (!Number.isFinite(n)) return 1.5;
+  return Number(Math.max(0.1, Math.min(50, n)).toFixed(2));
+}
+
 export async function getTapLinkBaseConfig(db: D1Database): Promise<{
   botUsername: string;
   miniAppShortName: string;
   siteName: string;
+  cpmUsd: number;
 }> {
   const map = await getAllSettingsMap(db);
   return {
     botUsername: (map.telegram_bot_username || '').replace(/^@+/, '').trim(),
     miniAppShortName: (map.telegram_miniapp_short_name || '').trim(),
     siteName: map.site_name || 'ReelCraft',
+    cpmUsd: clampCpmUsd(map.taplinks_cpm_usd),
   };
+}
+
+export function validatePayoutMethod(raw: unknown): PayoutMethod | null {
+  if (raw === 'upi' || raw === 'usdt_ton' || raw === 'telegram_stars') {
+    return raw;
+  }
+  return null;
+}
+
+export function validatePayoutDestination(
+  method: PayoutMethod,
+  raw: unknown
+): { ok: true; destination: string } | { ok: false; error: string } {
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'Enter your payout destination.' };
+  }
+  const clean = raw.replace(/[\r\n\t]+/g, '').trim();
+  if (!clean) {
+    return { ok: false, error: 'Payout destination cannot be empty.' };
+  }
+
+  if (method === 'upi') {
+    if (!/^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9.-]{2,32}$/.test(clean)) {
+      return {
+        ok: false,
+        error: 'Enter a valid UPI ID (for example: name@okaxis or 9876543210@ybl).',
+      };
+    }
+    return { ok: true, destination: clean };
+  }
+
+  if (method === 'usdt_ton') {
+    if (!/^[A-Za-z0-9_-]{32,96}$/.test(clean)) {
+      return {
+        ok: false,
+        error: 'Enter a valid TON wallet address for USDT (usually starts with UQ or EQ).',
+      };
+    }
+    return { ok: true, destination: clean };
+  }
+
+  // telegram_stars
+  const handle = clean.startsWith('@') ? clean : `@${clean}`;
+  if (!/^@[a-zA-Z0-9_]{3,36}$/.test(handle)) {
+    return {
+      ok: false,
+      error: 'Enter a valid Telegram @username to receive Telegram Stars.',
+    };
+  }
+  return { ok: true, destination: handle };
+}
+
+export async function resolveCreatorIdentity(
+  env: Env,
+  initDataRaw: string,
+  fallbackRefRaw: string,
+  fallbackNameRaw = ''
+): Promise<{
+  creatorRef: string;
+  creatorName: string;
+  verifiedTelegram: boolean;
+}> {
+  const initData = (initDataRaw || '').trim();
+  if (initData) {
+    const botToken = await getEffectiveBotToken(env);
+    if (botToken) {
+      const verified = await verifyTelegramInitData(initData, botToken);
+      if (verified) {
+        return {
+          creatorRef: `tg_${verified.telegramId}`,
+          creatorName: verified.username ? `@${verified.username}` : `TG ${verified.telegramId}`,
+          verifiedTelegram: true,
+        };
+      }
+    }
+  }
+
+  const cleanFallback = (fallbackRefRaw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 64);
+  // Prevent unauthenticated spoofing of Telegram creator IDs (tg_... or numeric IDs)
+  const safeFallback = /^web_[a-zA-Z0-9_-]{8,56}$/.test(cleanFallback) ? cleanFallback : '';
+  const cleanName = (fallbackNameRaw || '').replace(/\s+/g, ' ').trim().slice(0, 64);
+
+  return {
+    creatorRef: safeFallback,
+    creatorName: cleanName || (safeFallback ? `Creator ${safeFallback.slice(4, 12)}` : 'Creator'),
+    verifiedTelegram: false,
+  };
+}
+
+export function computeEarningsUsd(verifiedAdViews: number, cpmUsd: number): number {
+  const safeViews = Math.max(0, Number(verifiedAdViews) || 0);
+  const raw = (safeViews / 1000) * cpmUsd;
+  return Math.floor(raw * 10000) / 10000;
 }
 
 export function buildTapLinkUrls(

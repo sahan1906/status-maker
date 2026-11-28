@@ -20,6 +20,7 @@ export interface PublicAppConfig {
   shorts_download_ad_enabled: boolean;
   telegram_bot_username: string;
   telegram_miniapp_short_name: string;
+  taplinks_cpm_usd?: number;
 }
 
 export const DEFAULT_APP_CONFIG: PublicAppConfig = {
@@ -42,6 +43,7 @@ export const DEFAULT_APP_CONFIG: PublicAppConfig = {
   shorts_download_ad_enabled: false,
   telegram_bot_username: '',
   telegram_miniapp_short_name: '',
+  taplinks_cpm_usd: 1.5,
 };
 
 interface CleanAdsResult {

@@ -7,6 +7,12 @@ function parseShortsEveryN(raw?: string): number {
   return Math.max(1, Math.min(10, n));
 }
 
+function parseCpmUsd(raw?: string): number {
+  const n = Number.parseFloat(raw || '1.5');
+  if (!Number.isFinite(n)) return 1.5;
+  return Number(Math.max(0.1, Math.min(50, n)).toFixed(2));
+}
+
 export const onRequestGet: PagesHandler = async ({ env }) => {
   try {
     const map = await getAllSettingsMap(env.DB);
@@ -30,6 +36,7 @@ export const onRequestGet: PagesHandler = async ({ env }) => {
       shorts_download_ad_enabled: (map.shorts_download_ad_enabled ?? 'true') === 'true',
       telegram_bot_username: (map.telegram_bot_username || '').replace(/^@+/, '').trim(),
       telegram_miniapp_short_name: (map.telegram_miniapp_short_name || '').trim(),
+      taplinks_cpm_usd: parseCpmUsd(map.taplinks_cpm_usd),
     };
 
     // Ensure only allowlisted public keys are exposed
@@ -60,6 +67,7 @@ export const onRequestGet: PagesHandler = async ({ env }) => {
       shorts_download_ad_enabled: true,
       telegram_bot_username: '',
       telegram_miniapp_short_name: '',
+      taplinks_cpm_usd: 1.5,
     });
   }
 };

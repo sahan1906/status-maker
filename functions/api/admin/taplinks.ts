@@ -1,6 +1,7 @@
-import { jsonResponse, verifyAdminRequest } from '../../_lib/security';
+import { jsonResponse, setSetting, verifyAdminRequest } from '../../_lib/security';
 import {
   buildTapLinkUrls,
+  clampCpmUsd,
   ensureTapLinksTables,
   extractDestinationHost,
   generateDeveloperApiKey,
@@ -8,6 +9,7 @@ import {
   getTapLinkBaseConfig,
   sha256Hex,
   TapLinkApiKeyRow,
+  TapLinkPayoutRow,
   TapLinkRow,
 } from '../../_lib/taplinks';
 import { PagesHandler } from '../../_lib/types';
@@ -22,7 +24,7 @@ export const onRequestGet: PagesHandler = async ({ request, env }) => {
   const origin = new URL(request.url).origin;
   const baseCfg = await getTapLinkBaseConfig(env.DB);
 
-  const [statsRow, keysRes, linksRes] = await Promise.all([
+  const [statsRow, keysRes, linksRes, payoutsRes] = await Promise.all([
     env.DB.prepare(
       `SELECT COUNT(*) as total_links,
               COALESCE(SUM(clicks), 0) as total_clicks,
@@ -41,6 +43,12 @@ export const onRequestGet: PagesHandler = async ({ request, env }) => {
        ORDER BY created_at DESC
        LIMIT 60`
     ).all<TapLinkRow>(),
+    env.DB.prepare(
+      `SELECT id, creator_ref, creator_name, method, destination, amount_usd, views_snapshot, cpm_snapshot, status, admin_note, created_at, updated_at
+       FROM taplink_payouts
+       ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, created_at DESC
+       LIMIT 100`
+    ).all<TapLinkPayoutRow>(),
   ]);
 
   const apiKeys = (keysRes.results || []).map((k) => ({
@@ -69,16 +77,39 @@ export const onRequestGet: PagesHandler = async ({ request, env }) => {
     ...buildTapLinkUrls(row.code, origin, baseCfg.botUsername, baseCfg.miniAppShortName),
   }));
 
+  const payouts = (payoutsRes.results || []).map((p) => ({
+    id: p.id,
+    creator_ref: p.creator_ref,
+    creator_name: p.creator_name || p.creator_ref,
+    method: p.method,
+    destination: p.destination,
+    amount_usd: Number(Number(p.amount_usd).toFixed(2)),
+    views_snapshot: Number(p.views_snapshot) || 0,
+    cpm_snapshot: Number(p.cpm_snapshot) || baseCfg.cpmUsd,
+    status: p.status,
+    admin_note: p.admin_note || '',
+    created_at: new Date(Number(p.created_at) || Date.now()).toISOString(),
+    updated_at: new Date(Number(p.updated_at) || Date.now()).toISOString(),
+  }));
+
+  const pendingPayouts = payouts.filter((p) => p.status === 'pending');
+
   return jsonResponse({
     ok: true,
+    cpm_usd: baseCfg.cpmUsd,
     stats: {
       totalLinks: Number(statsRow?.total_links) || 0,
       totalClicks: Number(statsRow?.total_clicks) || 0,
       totalUnlocks: Number(statsRow?.total_unlocks) || 0,
       activeKeys: apiKeys.filter((k) => k.status === 'active').length,
+      pendingPayoutsCount: pendingPayouts.length,
+      pendingPayoutsUsd: Number(
+        pendingPayouts.reduce((sum, p) => sum + p.amount_usd, 0).toFixed(2)
+      ),
     },
     apiKeys,
     recentLinks,
+    payouts,
   });
 };
 
@@ -158,6 +189,45 @@ export const onRequestPatch: PagesHandler = async ({ request, env }) => {
     return jsonResponse({ error: 'Invalid JSON request body.' }, 400);
   }
 
+  // Update creator payout CPM rate
+  if (body.type === 'cpm') {
+    const nextCpm = clampCpmUsd(body.cpm_usd);
+    await setSetting(env.DB, 'taplinks_cpm_usd', String(nextCpm));
+    return jsonResponse({ ok: true, cpm_usd: nextCpm });
+  }
+
+  // Update payout request status (paid / rejected / pending)
+  if (body.type === 'payout') {
+    const id = typeof body.id === 'string' ? body.id.trim() : '';
+    const status =
+      body.status === 'paid' || body.status === 'rejected' || body.status === 'pending'
+        ? body.status
+        : '';
+    if (!id || !status) {
+      return jsonResponse({ error: 'Provide payout id and valid status (paid, rejected, pending).' }, 400);
+    }
+    const adminNote =
+      typeof body.admin_note === 'string'
+        ? body.admin_note.replace(/\s+/g, ' ').trim().slice(0, 160)
+        : '';
+    const updatedAt = Date.now();
+
+    await env.DB.prepare(
+      'UPDATE taplink_payouts SET status = ?, admin_note = ?, updated_at = ? WHERE id = ?'
+    )
+      .bind(status, adminNote, updatedAt, id)
+      .run();
+
+    return jsonResponse({
+      ok: true,
+      id,
+      status,
+      admin_note: adminNote,
+      updated_at: new Date(updatedAt).toISOString(),
+    });
+  }
+
+  // Default: toggle API key active/revoked status
   const id = typeof body.id === 'string' ? body.id.trim() : '';
   const status = body.status === 'revoked' ? 'revoked' : body.status === 'active' ? 'active' : '';
   if (!id || !status) {
@@ -179,7 +249,8 @@ export const onRequestDelete: PagesHandler = async ({ request, env }) => {
 
   await ensureTapLinksTables(env.DB);
   const url = new URL(request.url);
-  const type = url.searchParams.get('type') === 'link' ? 'link' : 'key';
+  const rawType = url.searchParams.get('type');
+  const type = rawType === 'link' ? 'link' : rawType === 'payout' ? 'payout' : 'key';
   const id = (url.searchParams.get('id') || '').trim();
   if (!id) {
     return jsonResponse({ error: 'Missing id parameter.' }, 400);
@@ -187,6 +258,8 @@ export const onRequestDelete: PagesHandler = async ({ request, env }) => {
 
   if (type === 'link') {
     await env.DB.prepare('DELETE FROM taplinks WHERE id = ?').bind(id).run();
+  } else if (type === 'payout') {
+    await env.DB.prepare('DELETE FROM taplink_payouts WHERE id = ?').bind(id).run();
   } else {
     await env.DB.prepare('DELETE FROM taplink_api_keys WHERE id = ?').bind(id).run();
   }

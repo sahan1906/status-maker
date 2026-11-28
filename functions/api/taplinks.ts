@@ -5,6 +5,7 @@ import {
   ensureTapLinksTables,
   extractDestinationHost,
   getTapLinkBaseConfig,
+  resolveCreatorIdentity,
   sanitizeAlias,
   sanitizeTitle,
   TapLinkRow,
@@ -17,6 +18,8 @@ export const onRequestGet: PagesHandler = async ({ request, env }) => {
   const url = new URL(request.url);
   const code = (url.searchParams.get('code') || '').trim().toLowerCase();
   const codesParam = (url.searchParams.get('codes') || '').trim();
+  const creatorRefParam = (url.searchParams.get('creator_ref') || '').trim();
+  const initDataHeader = (request.headers.get('X-Telegram-Init-Data') || '').trim();
   const baseCfg = await getTapLinkBaseConfig(env.DB);
 
   // 1. Lookup single short link metadata for the audience ad-unlock screen
@@ -58,7 +61,28 @@ export const onRequestGet: PagesHandler = async ({ request, env }) => {
     });
   }
 
-  // 2. Refresh live stats for a user's own created link codes (comma-separated, max 40)
+  // 2. Refresh creator's own links (synced by verified Telegram ID / creator_ref + local codes)
+  const identity = await resolveCreatorIdentity(env, initDataHeader, creatorRefParam);
+  const rowsByCode = new Map<string, TapLinkRow>();
+
+  if (identity.creatorRef) {
+    const legacyRef = identity.creatorRef.startsWith('tg_')
+      ? identity.creatorRef.slice(3)
+      : identity.creatorRef;
+    const { results } = await env.DB.prepare(
+      `SELECT id, code, destination_url, title, clicks, unlocks, created_at
+       FROM taplinks
+       WHERE creator_type = 'app' AND (creator_ref = ? OR creator_ref = ?)
+       ORDER BY created_at DESC
+       LIMIT 60`
+    )
+      .bind(identity.creatorRef, legacyRef)
+      .all<TapLinkRow>();
+    for (const row of results || []) {
+      rowsByCode.set(row.code, row);
+    }
+  }
+
   if (codesParam) {
     const cleanCodes = Array.from(
       new Set(
@@ -69,21 +93,29 @@ export const onRequestGet: PagesHandler = async ({ request, env }) => {
       )
     ).slice(0, 40);
 
-    if (cleanCodes.length === 0) {
-      return jsonResponse({ ok: true, links: [] });
+    if (cleanCodes.length > 0) {
+      const placeholders = cleanCodes.map(() => '?').join(', ');
+      const { results } = await env.DB.prepare(
+        `SELECT id, code, destination_url, title, clicks, unlocks, created_at
+         FROM taplinks
+         WHERE code IN (${placeholders})
+         ORDER BY created_at DESC`
+      )
+        .bind(...cleanCodes)
+        .all<TapLinkRow>();
+
+      for (const row of results || []) {
+        if (!rowsByCode.has(row.code)) {
+          rowsByCode.set(row.code, row);
+        }
+      }
     }
+  }
 
-    const placeholders = cleanCodes.map(() => '?').join(', ');
-    const { results } = await env.DB.prepare(
-      `SELECT id, code, destination_url, title, clicks, unlocks, created_at
-       FROM taplinks
-       WHERE code IN (${placeholders})
-       ORDER BY created_at DESC`
-    )
-      .bind(...cleanCodes)
-      .all<TapLinkRow>();
-
-    const links = (results || []).map((row) => ({
+  const links = Array.from(rowsByCode.values())
+    .sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0))
+    .slice(0, 60)
+    .map((row) => ({
       id: row.id,
       code: row.code,
       title: row.title || extractDestinationHost(row.destination_url),
@@ -95,10 +127,7 @@ export const onRequestGet: PagesHandler = async ({ request, env }) => {
       ...buildTapLinkUrls(row.code, url.origin, baseCfg.botUsername, baseCfg.miniAppShortName),
     }));
 
-    return jsonResponse({ ok: true, links });
-  }
-
-  return jsonResponse({ ok: true, links: [] });
+  return jsonResponse({ ok: true, cpm_usd: baseCfg.cpmUsd, links });
 };
 
 export const onRequestPost: PagesHandler = async ({ request, env }) => {
@@ -121,7 +150,11 @@ export const onRequestPost: PagesHandler = async ({ request, env }) => {
   }
 
   const title = sanitizeTitle(body.title) || validatedUrl.host;
-  const tgUser = typeof body.creator_ref === 'string' ? body.creator_ref.trim().slice(0, 64) : '';
+  const initData = typeof body.initData === 'string' ? body.initData : '';
+  const fallbackRef = typeof body.creator_ref === 'string' ? body.creator_ref : '';
+  const fallbackName = typeof body.creator_name === 'string' ? body.creator_name : '';
+
+  const identity = await resolveCreatorIdentity(env, initData, fallbackRef, fallbackName);
 
   const created = await createTapLinkRecord({
     db: env.DB,
@@ -129,8 +162,8 @@ export const onRequestPost: PagesHandler = async ({ request, env }) => {
     title,
     alias: validatedAlias.alias,
     creatorType: 'app',
-    creatorRef: tgUser,
-    creatorLabel: tgUser ? `User ${tgUser}` : 'Mini App',
+    creatorRef: identity.creatorRef,
+    creatorLabel: identity.creatorName || 'Mini App',
   });
 
   if (!created.ok) {

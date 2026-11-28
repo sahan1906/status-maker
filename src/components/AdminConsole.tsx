@@ -4,7 +4,9 @@ import {
   ArrowLeft,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
+  DollarSign,
   ExternalLink,
   Film,
   KeyRound,
@@ -22,7 +24,9 @@ import {
   ShieldOff,
   Trash2,
   Upload,
+  Wallet,
   Webhook,
+  XCircle,
 } from 'lucide-react';
 import {
   AdProvider,
@@ -74,6 +78,23 @@ interface AdminTapLinkStats {
   totalClicks: number;
   totalUnlocks: number;
   activeKeys: number;
+  pendingPayoutsCount?: number;
+  pendingPayoutsUsd?: number;
+}
+
+interface AdminTapLinkPayoutItem {
+  id: string;
+  creator_ref: string;
+  creator_name: string;
+  method: 'upi' | 'usdt_ton' | 'telegram_stars';
+  destination: string;
+  amount_usd: number;
+  views_snapshot: number;
+  cpm_snapshot: number;
+  status: 'pending' | 'paid' | 'rejected';
+  admin_note: string;
+  created_at: string;
+  updated_at: string;
 }
 
 interface AdminTapLinkKeyItem {
@@ -224,9 +245,17 @@ export function AdminConsole({ onExitToApp, onConfigUpdated }: AdminConsoleProps
     totalClicks: 0,
     totalUnlocks: 0,
     activeKeys: 0,
+    pendingPayoutsCount: 0,
+    pendingPayoutsUsd: 0,
   });
   const [tapLinkKeys, setTapLinkKeys] = useState<AdminTapLinkKeyItem[]>([]);
   const [tapLinkRecent, setTapLinkRecent] = useState<AdminTapLinkItem[]>([]);
+  const [tapLinkPayouts, setTapLinkPayouts] = useState<AdminTapLinkPayoutItem[]>([]);
+  const [tlCpmInput, setTlCpmInput] = useState('1.50');
+  const [tlSavingCpm, setTlSavingCpm] = useState(false);
+  const [tlCpmMsg, setTlCpmMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [payoutNoteInputs, setPayoutNoteInputs] = useState<Record<string, string>>({});
+  const [updatingPayoutId, setUpdatingPayoutId] = useState<string | null>(null);
   const [tlPartnerName, setTlPartnerName] = useState('');
   const [tlPartnerContact, setTlPartnerContact] = useState('');
   const [tlDailyLimit, setTlDailyLimit] = useState('500');
@@ -305,13 +334,26 @@ export function AdminConsole({ onExitToApp, onConfigUpdated }: AdminConsoleProps
         }
         if (tapLinksRes.ok) {
           const tlData = (await tapLinksRes.json()) as {
+            cpm_usd?: number;
             stats?: AdminTapLinkStats;
             apiKeys?: AdminTapLinkKeyItem[];
             recentLinks?: AdminTapLinkItem[];
+            payouts?: AdminTapLinkPayoutItem[];
           };
+          if (typeof tlData.cpm_usd === 'number' && Number.isFinite(tlData.cpm_usd)) {
+            setTlCpmInput(tlData.cpm_usd.toFixed(2));
+          }
           if (tlData.stats) setTapLinkStats(tlData.stats);
           if (Array.isArray(tlData.apiKeys)) setTapLinkKeys(tlData.apiKeys);
           if (Array.isArray(tlData.recentLinks)) setTapLinkRecent(tlData.recentLinks);
+          if (Array.isArray(tlData.payouts)) {
+            setTapLinkPayouts(tlData.payouts);
+            const noteMap: Record<string, string> = {};
+            for (const p of tlData.payouts) {
+              noteMap[p.id] = p.admin_note || '';
+            }
+            setPayoutNoteInputs(noteMap);
+          }
         }
       } finally {
         setStatsLoading(false);
@@ -795,6 +837,118 @@ export function AdminConsole({ onExitToApp, onConfigUpdated }: AdminConsoleProps
       }
     } catch {
       // Ignore network error
+    }
+  };
+
+  const handleSaveTapLinkCpm = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!token) return;
+    setTlCpmMsg(null);
+    const parsed = Number.parseFloat(tlCpmInput);
+    if (!Number.isFinite(parsed) || parsed < 0.1 || parsed > 50) {
+      setTlCpmMsg({ ok: false, text: 'Enter a valid CPM rate between $0.10 and $50.00 per 1,000 ad views.' });
+      return;
+    }
+
+    setTlSavingCpm(true);
+    try {
+      const res = await fetch('/api/admin/taplinks', {
+        method: 'PATCH',
+        headers: authHeaders(token),
+        body: JSON.stringify({ type: 'cpm', cpm_usd: parsed }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        cpm_usd?: number;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        setTlCpmMsg({ ok: false, text: data.error || 'Could not update CPM rate.' });
+        return;
+      }
+      if (typeof data.cpm_usd === 'number') {
+        setTlCpmInput(data.cpm_usd.toFixed(2));
+      }
+      setTlCpmMsg({ ok: true, text: `Creator payout rate saved at $${(data.cpm_usd ?? parsed).toFixed(2)} / 1K ad views.` });
+      onConfigUpdated();
+    } catch {
+      setTlCpmMsg({ ok: false, text: 'Network error while saving payout rate.' });
+    } finally {
+      setTlSavingCpm(false);
+    }
+  };
+
+  const handleUpdatePayoutStatus = async (
+    item: AdminTapLinkPayoutItem,
+    nextStatus: 'paid' | 'rejected' | 'pending'
+  ) => {
+    if (!token) return;
+    setUpdatingPayoutId(item.id);
+    const note = (payoutNoteInputs[item.id] ?? item.admin_note ?? '').trim();
+    try {
+      const res = await fetch('/api/admin/taplinks', {
+        method: 'PATCH',
+        headers: authHeaders(token),
+        body: JSON.stringify({
+          type: 'payout',
+          id: item.id,
+          status: nextStatus,
+          admin_note: note,
+        }),
+      });
+      if (res.ok) {
+        setTapLinkPayouts((prev) => {
+          const updated = prev.map((row) =>
+            row.id === item.id
+              ? { ...row, status: nextStatus, admin_note: note, updated_at: new Date().toISOString() }
+              : row
+          );
+          const pendingRows = updated.filter((r) => r.status === 'pending');
+          const pendingSum = Number(
+            pendingRows.reduce((acc, r) => acc + Number(r.amount_usd || 0), 0).toFixed(2)
+          );
+          setTapLinkStats((s) => ({
+            ...s,
+            pendingPayoutsCount: pendingRows.length,
+            pendingPayoutsUsd: pendingSum,
+          }));
+          return updated;
+        });
+      }
+    } catch {
+      // Ignore network error
+    } finally {
+      setUpdatingPayoutId(null);
+    }
+  };
+
+  const handleDeletePayoutItem = async (item: AdminTapLinkPayoutItem) => {
+    if (!token) return;
+    setUpdatingPayoutId(item.id);
+    try {
+      const res = await fetch(`/api/admin/taplinks?type=payout&id=${encodeURIComponent(item.id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        setTapLinkPayouts((prev) => {
+          const updated = prev.filter((row) => row.id !== item.id);
+          const pendingRows = updated.filter((r) => r.status === 'pending');
+          const pendingSum = Number(
+            pendingRows.reduce((acc, r) => acc + Number(r.amount_usd || 0), 0).toFixed(2)
+          );
+          setTapLinkStats((s) => ({
+            ...s,
+            pendingPayoutsCount: pendingRows.length,
+            pendingPayoutsUsd: pendingSum,
+          }));
+          return updated;
+        });
+      }
+    } catch {
+      // Ignore network error
+    } finally {
+      setUpdatingPayoutId(null);
     }
   };
 
@@ -2127,8 +2281,8 @@ export function AdminConsole({ onExitToApp, onConfigUpdated }: AdminConsoleProps
                 </button>
               </div>
 
-              {/* 4-column KPI strip */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              {/* 5-column KPI strip */}
+              <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
                 <div className="rounded-2xl bg-[#111114] border border-white/10 p-4">
                   <p className="text-xs text-zinc-400">Total TapLinks</p>
                   <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-white">
@@ -2153,6 +2307,235 @@ export function AdminConsole({ onExitToApp, onConfigUpdated }: AdminConsoleProps
                     {tapLinkStats.activeKeys.toLocaleString()}
                   </p>
                 </div>
+                <div className="col-span-2 lg:col-span-1 rounded-2xl bg-[#111114] border border-amber-400/25 p-4">
+                  <p className="text-xs text-zinc-400">Pending Payouts</p>
+                  <div className="mt-1.5 flex items-baseline gap-2">
+                    <p className="text-2xl font-bold font-mono tabular-nums text-amber-300">
+                      ${Number(tapLinkStats.pendingPayoutsUsd || 0).toFixed(2)}
+                    </p>
+                    <span className="text-xs font-mono tabular-nums text-zinc-400">
+                      ({tapLinkStats.pendingPayoutsCount || 0})
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Creator Payout Rate (CPM) & Monthly Schedule */}
+              <form
+                onSubmit={handleSaveTapLinkCpm}
+                className="rounded-2xl bg-[#111114] border border-white/10 p-5 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                      <DollarSign className="w-4 h-4 text-emerald-400" />
+                      <span>Creator Payout Rate (CPM)</span>
+                    </h2>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Earnings shown to TapLinks creators per 1,000 verified ad views. Minimum payout is $5.00 · settled every 10th of the month.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <div className="relative">
+                      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono text-zinc-400">
+                        $
+                      </span>
+                      <input
+                        type="number"
+                        step="0.05"
+                        min="0.10"
+                        max="50"
+                        value={tlCpmInput}
+                        onChange={(e) => setTlCpmInput(e.target.value)}
+                        aria-label="CPM rate in USD per 1000 ad views"
+                        className="w-28 min-h-[42px] pl-7 pr-3 text-sm font-mono tabular-nums rounded-xl bg-[#08080A] border border-white/10 text-white focus:outline-none focus:border-white/40"
+                      />
+                    </div>
+                    <span className="text-xs text-zinc-400 whitespace-nowrap">/ 1K views</span>
+                    <button
+                      type="submit"
+                      disabled={tlSavingCpm}
+                      className="min-h-[42px] px-4 py-2 text-xs font-semibold rounded-xl bg-white text-[#08080A] hover:bg-zinc-200 disabled:opacity-50 flex items-center gap-1.5 transition"
+                    >
+                      {tlSavingCpm ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Save className="w-3.5 h-3.5" />
+                      )}
+                      <span>{tlSavingCpm ? 'Saving...' : 'Save Rate'}</span>
+                    </button>
+                  </div>
+                </div>
+                {tlCpmMsg && (
+                  <p
+                    className={`text-xs rounded-xl px-3.5 py-2 border ${
+                      tlCpmMsg.ok
+                        ? 'text-emerald-200 bg-emerald-500/10 border-emerald-500/25'
+                        : 'text-red-200 bg-red-500/10 border-red-500/25'
+                    }`}
+                  >
+                    {tlCpmMsg.text}
+                  </p>
+                )}
+              </form>
+
+              {/* Creator Payout Requests Queue */}
+              <div className="rounded-2xl bg-[#111114] border border-white/10 p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                      <Wallet className="w-4 h-4 text-amber-400" />
+                      <span>Creator Payout Requests ({tapLinkPayouts.length})</span>
+                    </h2>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Review UPI ID, USDT (TON), and Telegram Stars payout requests before the 10th. Rejecting a request returns the balance to the creator.
+                    </p>
+                  </div>
+                  <div className="text-xs font-mono tabular-nums text-amber-300">
+                    Pending: {tapLinkStats.pendingPayoutsCount || 0} · ${Number(tapLinkStats.pendingPayoutsUsd || 0).toFixed(2)}
+                  </div>
+                </div>
+
+                {tapLinkPayouts.length === 0 ? (
+                  <p className="text-xs text-zinc-500 py-5 text-center border border-dashed border-white/10 rounded-xl">
+                    No payout requests submitted yet. Creators can request payouts once their balance reaches $5.00.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-white/[0.08] border border-white/10 rounded-xl overflow-hidden bg-[#08080A]">
+                    {tapLinkPayouts.map((payout) => {
+                      const methodLabel =
+                        payout.method === 'upi'
+                          ? 'UPI ID'
+                          : payout.method === 'usdt_ton'
+                            ? 'USDT (TON)'
+                            : 'Telegram Stars';
+                      const isBusy = updatingPayoutId === payout.id;
+                      const createdDate = payout.created_at
+                        ? new Date(payout.created_at).toLocaleDateString(undefined, {
+                            month: 'short',
+                            day: 'numeric',
+                            year: 'numeric',
+                          })
+                        : '';
+
+                      return (
+                        <div key={payout.id} className="p-4 space-y-3">
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-sm font-semibold text-white">
+                                  {payout.creator_name || 'Creator'}
+                                </span>
+                                <span className="text-xs font-mono text-zinc-400">
+                                  {methodLabel}
+                                </span>
+                                {payout.status === 'pending' && (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-300">
+                                    <Clock className="w-3 h-3" />
+                                    Pending
+                                  </span>
+                                )}
+                                {payout.status === 'paid' && (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400">
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    Paid
+                                  </span>
+                                )}
+                                {payout.status === 'rejected' && (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-red-400">
+                                    <XCircle className="w-3 h-3" />
+                                    Rejected
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-300">
+                                <code className="px-2 py-1 rounded-lg bg-white/[0.05] border border-white/10 font-mono text-xs text-white break-all">
+                                  {payout.destination}
+                                </code>
+                                <button
+                                  type="button"
+                                  onClick={() => copyTapLinkAdminText(payout.destination, `payout-${payout.id}`)}
+                                  className="min-h-[30px] px-2.5 py-1 text-[11px] font-medium rounded-lg bg-white/[0.06] border border-white/10 text-zinc-200 hover:text-white inline-flex items-center gap-1 transition"
+                                >
+                                  {copiedTlId === `payout-${payout.id}` ? (
+                                    <>
+                                      <Check className="w-3 h-3 text-emerald-400" />
+                                      <span>Copied</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="w-3 h-3" />
+                                      <span>Copy</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+
+                              <p className="text-[11px] text-zinc-500 font-mono tabular-nums">
+                                {payout.views_snapshot.toLocaleString()} verified ad views · ${Number(payout.cpm_snapshot || 0).toFixed(2)}/1K · {createdDate} · {payout.creator_ref}
+                              </p>
+                            </div>
+
+                            <div className="text-right shrink-0">
+                              <p className="text-xl font-bold font-mono tabular-nums text-white">
+                                ${Number(payout.amount_usd || 0).toFixed(2)}
+                              </p>
+                              <p className="text-[11px] text-zinc-500">USD</p>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              maxLength={240}
+                              value={payoutNoteInputs[payout.id] ?? payout.admin_note ?? ''}
+                              onChange={(e) =>
+                                setPayoutNoteInputs((prev) => ({
+                                  ...prev,
+                                  [payout.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="Optional UTR / TON tx hash / payout note..."
+                              className="flex-1 min-w-[200px] min-h-[38px] px-3 text-xs rounded-xl bg-[#111114] border border-white/10 text-white placeholder:text-zinc-600 focus:outline-none focus:border-white/30"
+                            />
+                            {payout.status !== 'paid' && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleUpdatePayoutStatus(payout, 'paid')}
+                                className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold rounded-xl bg-emerald-500 text-[#08080A] hover:bg-emerald-400 disabled:opacity-50 inline-flex items-center gap-1.5 transition"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Mark Paid</span>
+                              </button>
+                            )}
+                            {payout.status !== 'rejected' && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleUpdatePayoutStatus(payout, 'rejected')}
+                                className="min-h-[38px] px-3 py-1.5 text-xs font-medium rounded-xl bg-red-500/10 border border-red-500/25 text-red-300 hover:bg-red-500/20 disabled:opacity-50 inline-flex items-center gap-1.5 transition"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>Reject</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleDeletePayoutItem(payout)}
+                              aria-label="Delete payout request"
+                              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl bg-white/[0.05] border border-white/10 text-zinc-400 hover:text-red-300 disabled:opacity-50 transition"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* Issue Verified Developer API Key */}

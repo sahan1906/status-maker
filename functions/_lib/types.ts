@@ -48,6 +48,7 @@ export const PUBLIC_SETTING_KEYS = [
   'shorts_download_ad_enabled',
   'telegram_bot_username',
   'telegram_miniapp_short_name',
+  'taplinks_cpm_usd',
 ] as const;
 
 export const EDITABLE_SETTING_KEYS = [

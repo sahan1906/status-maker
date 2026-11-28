@@ -45,9 +45,25 @@ interface LocalTapLinkKey {
   created_at: number;
 }
 
+interface LocalTapLinkPayout {
+  id: string;
+  creator_ref: string;
+  creator_name: string;
+  method: 'upi' | 'usdt_ton' | 'telegram_stars';
+  destination: string;
+  amount_usd: number;
+  views_snapshot: number;
+  cpm_snapshot: number;
+  status: 'pending' | 'paid' | 'rejected';
+  admin_note: string;
+  created_at: number;
+  updated_at: number;
+}
+
 const usersMap = new Map<string, LocalUser>();
 const tapLinksMap = new Map<string, LocalTapLink>();
 const tapLinkKeysMap = new Map<string, LocalTapLinkKey>();
+const tapLinkPayoutsMap = new Map<string, LocalTapLinkPayout>();
 const settingsMap = new Map<string, string>([
   ['site_name', 'ReelCraft'],
   ['watermark_text', 'ReelCraft'],
@@ -69,6 +85,7 @@ const settingsMap = new Map<string, string>([
   ['shorts_channel_id', ''],
   ['telegram_bot_username', ''],
   ['telegram_miniapp_short_name', ''],
+  ['taplinks_cpm_usd', '1.5'],
 ]);
 
 const RUNTIME_SESSION_SECRET =
@@ -95,6 +112,7 @@ const PUBLIC_KEYS = [
   'shorts_download_ad_enabled',
   'telegram_bot_username',
   'telegram_miniapp_short_name',
+  'taplinks_cpm_usd',
 ] as const;
 
 const BOOLEAN_KEYS = new Set<string>([
@@ -604,32 +622,46 @@ async function startServer() {
       return;
     }
 
+    const creatorRefParam = String(req.query.creator_ref || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    const byCode = new Map<string, LocalTapLink>();
+
+    if (creatorRefParam) {
+      for (const row of tapLinksMap.values()) {
+        if (row.creator_type === 'app' && row.creator_ref === creatorRefParam) {
+          byCode.set(row.code, row);
+        }
+      }
+    }
+
     if (codesParam) {
       const codes = codesParam
         .split(',')
         .map((c) => c.trim().toLowerCase())
         .filter(Boolean)
         .slice(0, 40);
-      const links = codes
-        .map((c) => tapLinksMap.get(c))
-        .filter((r): r is LocalTapLink => Boolean(r))
-        .sort((a, b) => b.created_at - a.created_at)
-        .map((row) => ({
-          id: row.id,
-          code: row.code,
-          title: row.title,
-          destination_url: row.destination_url,
-          destination_host: new URL(row.destination_url).hostname.replace(/^www\./, ''),
-          clicks: row.clicks,
-          unlocks: row.unlocks,
-          created_at: new Date(row.created_at).toISOString(),
-          ...buildTlUrls(row.code, origin),
-        }));
-      res.json({ ok: true, links });
-      return;
+      for (const c of codes) {
+        const found = tapLinksMap.get(c);
+        if (found && !byCode.has(found.code)) byCode.set(found.code, found);
+      }
     }
 
-    res.json({ ok: true, links: [] });
+    const links = Array.from(byCode.values())
+      .sort((a, b) => b.created_at - a.created_at)
+      .slice(0, 60)
+      .map((row) => ({
+        id: row.id,
+        code: row.code,
+        title: row.title,
+        destination_url: row.destination_url,
+        destination_host: new URL(row.destination_url).hostname.replace(/^www\./, ''),
+        clicks: row.clicks,
+        unlocks: row.unlocks,
+        created_at: new Date(row.created_at).toISOString(),
+        ...buildTlUrls(row.code, origin),
+      }));
+
+    const cpm = Math.max(0.1, Math.min(50, Number.parseFloat(settingsMap.get('taplinks_cpm_usd') || '1.5') || 1.5));
+    res.json({ ok: true, cpm_usd: Number(cpm.toFixed(2)), links });
   });
 
   app.post('/api/taplinks', (req, res) => {
@@ -699,6 +731,135 @@ async function startServer() {
       title: row.title,
       destination_url: row.destination_url,
       unlocks: row.unlocks,
+    });
+  });
+
+  const getLocalCpm = () => {
+    const parsed = Number.parseFloat(settingsMap.get('taplinks_cpm_usd') || '1.5');
+    if (!Number.isFinite(parsed)) return 1.5;
+    return Number(Math.max(0.1, Math.min(50, parsed)).toFixed(2));
+  };
+
+  const buildLocalCreatorPayoutSummary = (creatorRef: string) => {
+    const cpm = getLocalCpm();
+    const myLinks = creatorRef
+      ? Array.from(tapLinksMap.values()).filter(
+          (l) => l.creator_type === 'app' && l.creator_ref === creatorRef
+        )
+      : [];
+    const totalViews = myLinks.reduce((s, l) => s + l.clicks, 0);
+    const verifiedAdViews = myLinks.reduce((s, l) => s + l.unlocks, 0);
+    const totalEarned = Math.floor(((verifiedAdViews / 1000) * cpm) * 10000) / 10000;
+    const payouts = creatorRef
+      ? Array.from(tapLinkPayoutsMap.values())
+          .filter((p) => p.creator_ref === creatorRef)
+          .sort((a, b) => b.created_at - a.created_at)
+      : [];
+    const paidUsd = payouts.filter((p) => p.status === 'paid').reduce((s, p) => s + p.amount_usd, 0);
+    const pendingUsd = payouts
+      .filter((p) => p.status === 'pending')
+      .reduce((s, p) => s + p.amount_usd, 0);
+    const availableUsd = Math.max(0, Math.floor((totalEarned - paidUsd - pendingUsd) * 100) / 100);
+    return {
+      cpm_usd: cpm,
+      min_payout_usd: 5,
+      payout_day: 10,
+      stats: {
+        total_links: myLinks.length,
+        total_views: totalViews,
+        verified_ad_views: verifiedAdViews,
+        total_earned_usd: Number(totalEarned.toFixed(2)),
+        paid_usd: Number(paidUsd.toFixed(2)),
+        pending_usd: Number(pendingUsd.toFixed(2)),
+        available_usd: Number(availableUsd.toFixed(2)),
+        has_pending: payouts.some((p) => p.status === 'pending'),
+      },
+      payouts: payouts.map((p) => ({
+        id: p.id,
+        method: p.method,
+        destination: p.destination,
+        amount_usd: Number(p.amount_usd.toFixed(2)),
+        views_snapshot: p.views_snapshot,
+        status: p.status,
+        admin_note: p.admin_note,
+        created_at: new Date(p.created_at).toISOString(),
+        updated_at: new Date(p.updated_at).toISOString(),
+      })),
+    };
+  };
+
+  app.get('/api/taplinks-payouts', (req, res) => {
+    const creatorRef = String(req.query.creator_ref || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    res.json({ ok: true, ...buildLocalCreatorPayoutSummary(creatorRef) });
+  });
+
+  app.post('/api/taplinks-payouts', (req, res) => {
+    const method = req.body?.method;
+    if (method !== 'upi' && method !== 'usdt_ton' && method !== 'telegram_stars') {
+      res.status(400).json({ error: 'Choose a valid payout method: UPI, USDT (TON), or Telegram Stars.' });
+      return;
+    }
+    const rawDest = typeof req.body?.destination === 'string' ? req.body.destination.trim() : '';
+    if (!rawDest) {
+      res.status(400).json({ error: 'Enter your payout destination.' });
+      return;
+    }
+    if (method === 'upi' && !/^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9.-]{2,32}$/.test(rawDest)) {
+      res.status(400).json({ error: 'Enter a valid UPI ID (e.g. name@okaxis).' });
+      return;
+    }
+    if (method === 'usdt_ton' && !/^[A-Za-z0-9_-]{32,96}$/.test(rawDest)) {
+      res.status(400).json({ error: 'Enter a valid TON wallet address for USDT.' });
+      return;
+    }
+    const cleanDest = method === 'telegram_stars' ? (rawDest.startsWith('@') ? rawDest : `@${rawDest}`) : rawDest;
+    if (method === 'telegram_stars' && !/^@[a-zA-Z0-9_]{3,36}$/.test(cleanDest)) {
+      res.status(400).json({ error: 'Enter a valid Telegram @username for Telegram Stars.' });
+      return;
+    }
+
+    const creatorRef = String(req.body?.creator_ref || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    const creatorName = typeof req.body?.creator_name === 'string' ? req.body.creator_name.trim().slice(0, 64) : 'Creator';
+    if (!creatorRef) {
+      res.status(400).json({ error: 'Create a TapLink first to track your balance.' });
+      return;
+    }
+    const summary = buildLocalCreatorPayoutSummary(creatorRef);
+    if (summary.stats.has_pending) {
+      res.status(409).json({ error: 'You already have a pending payout request scheduled for the 10th.' });
+      return;
+    }
+    if (summary.stats.available_usd < 5) {
+      res.status(400).json({
+        error: `Minimum payout is $5.00. Your current available balance is $${summary.stats.available_usd.toFixed(2)}.`,
+      });
+      return;
+    }
+    const requested = req.body?.amount_usd ? Math.floor(Number(req.body.amount_usd) * 100) / 100 : summary.stats.available_usd;
+    if (!Number.isFinite(requested) || requested < 5 || requested > summary.stats.available_usd) {
+      res.status(400).json({ error: `Enter an amount between $5.00 and $${summary.stats.available_usd.toFixed(2)}.` });
+      return;
+    }
+    const id = `pay_${Date.now().toString(36)}_${genTlCode(5)}`;
+    const now = Date.now();
+    tapLinkPayoutsMap.set(id, {
+      id,
+      creator_ref: creatorRef,
+      creator_name: creatorName,
+      method,
+      destination: cleanDest,
+      amount_usd: requested,
+      views_snapshot: summary.stats.verified_ad_views,
+      cpm_snapshot: summary.cpm_usd,
+      status: 'pending',
+      admin_note: '',
+      created_at: now,
+      updated_at: now,
+    });
+    res.status(201).json({
+      ok: true,
+      message: `Payout request for $${requested.toFixed(2)} submitted! Payouts are processed on the 10th of every month.`,
+      ...buildLocalCreatorPayoutSummary(creatorRef),
     });
   });
 
@@ -826,18 +987,28 @@ async function startServer() {
     res.status(created > 0 ? 201 : 400).json({ ok: true, total_requested: rawItems.length, created, failed: rawItems.length - created, results });
   });
 
-  // Protected Admin TapLinks & Developer API Keys
+  // Protected Admin TapLinks, Developer API Keys & Payouts
   app.get('/api/admin/taplinks', requireAdmin, (req, res) => {
     const origin = getReqOrigin(req);
     const links = Array.from(tapLinksMap.values()).sort((a, b) => b.created_at - a.created_at);
     const keys = Array.from(tapLinkKeysMap.values()).sort((a, b) => b.created_at - a.created_at);
+    const payouts = Array.from(tapLinkPayoutsMap.values()).sort((a, b) => {
+      if (a.status === 'pending' && b.status !== 'pending') return -1;
+      if (a.status !== 'pending' && b.status === 'pending') return 1;
+      return b.created_at - a.created_at;
+    });
+    const pendingPayouts = payouts.filter((p) => p.status === 'pending');
+
     res.json({
       ok: true,
+      cpm_usd: getLocalCpm(),
       stats: {
         totalLinks: links.length,
         totalClicks: links.reduce((sum, l) => sum + l.clicks, 0),
         totalUnlocks: links.reduce((sum, l) => sum + l.unlocks, 0),
         activeKeys: keys.filter((k) => k.status === 'active').length,
+        pendingPayoutsCount: pendingPayouts.length,
+        pendingPayoutsUsd: Number(pendingPayouts.reduce((s, p) => s + p.amount_usd, 0).toFixed(2)),
       },
       apiKeys: keys.map((k) => ({
         id: k.id,
@@ -862,6 +1033,20 @@ async function startServer() {
         unlocks: row.unlocks,
         created_at: new Date(row.created_at).toISOString(),
         ...buildTlUrls(row.code, origin),
+      })),
+      payouts: payouts.map((p) => ({
+        id: p.id,
+        creator_ref: p.creator_ref,
+        creator_name: p.creator_name,
+        method: p.method,
+        destination: p.destination,
+        amount_usd: Number(p.amount_usd.toFixed(2)),
+        views_snapshot: p.views_snapshot,
+        cpm_snapshot: p.cpm_snapshot,
+        status: p.status,
+        admin_note: p.admin_note,
+        created_at: new Date(p.created_at).toISOString(),
+        updated_at: new Date(p.updated_at).toISOString(),
       })),
     });
   });
@@ -909,6 +1094,32 @@ async function startServer() {
   });
 
   app.patch('/api/admin/taplinks', requireAdmin, (req, res) => {
+    if (req.body?.type === 'cpm') {
+      const parsed = Number.parseFloat(String(req.body?.cpm_usd ?? '1.5'));
+      const clamped = Number.isFinite(parsed) ? Number(Math.max(0.1, Math.min(50, parsed)).toFixed(2)) : 1.5;
+      settingsMap.set('taplinks_cpm_usd', String(clamped));
+      res.json({ ok: true, cpm_usd: clamped });
+      return;
+    }
+
+    if (req.body?.type === 'payout') {
+      const id = typeof req.body?.id === 'string' ? req.body.id.trim() : '';
+      const status =
+        req.body?.status === 'paid' || req.body?.status === 'rejected' || req.body?.status === 'pending'
+          ? req.body.status
+          : '';
+      const found = tapLinkPayoutsMap.get(id);
+      if (!found || !status) {
+        res.status(400).json({ error: 'Invalid payout id or status.' });
+        return;
+      }
+      found.status = status;
+      found.admin_note = typeof req.body?.admin_note === 'string' ? req.body.admin_note.trim().slice(0, 160) : '';
+      found.updated_at = Date.now();
+      res.json({ ok: true, id, status, admin_note: found.admin_note, updated_at: new Date(found.updated_at).toISOString() });
+      return;
+    }
+
     const id = typeof req.body?.id === 'string' ? req.body.id.trim() : '';
     const status = req.body?.status === 'revoked' ? 'revoked' : req.body?.status === 'active' ? 'active' : '';
     const found = tapLinkKeysMap.get(id);
@@ -921,12 +1132,15 @@ async function startServer() {
   });
 
   app.delete('/api/admin/taplinks', requireAdmin, (req, res) => {
-    const type = req.query.type === 'link' ? 'link' : 'key';
+    const rawType = req.query.type;
+    const type = rawType === 'link' ? 'link' : rawType === 'payout' ? 'payout' : 'key';
     const id = String(req.query.id || '').trim();
     if (type === 'link') {
       for (const [code, row] of tapLinksMap.entries()) {
         if (row.id === id) tapLinksMap.delete(code);
       }
+    } else if (type === 'payout') {
+      tapLinkPayoutsMap.delete(id);
     } else {
       tapLinkKeysMap.delete(id);
     }

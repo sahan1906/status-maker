@@ -25,6 +25,12 @@ function clampShortsEveryN(raw: unknown): number {
   return Math.max(1, Math.min(10, n));
 }
 
+function clampCpmUsd(raw: unknown): number {
+  const n = Number.parseFloat(String(raw ?? '1.5'));
+  if (!Number.isFinite(n)) return 1.5;
+  return Number(Math.max(0.1, Math.min(50, n)).toFixed(2));
+}
+
 function sanitizeChannelId(raw: unknown): string {
   return String(raw || '')
     .trim()
@@ -103,6 +109,7 @@ export const onRequestGet: PagesHandler = async ({ request, env }) => {
     shorts_channel_id: sanitizeChannelId(map.shorts_channel_id || ''),
     telegram_bot_username: botUsername,
     telegram_miniapp_short_name: sanitizeTelegramSlug(map.telegram_miniapp_short_name || ''),
+    taplinks_cpm_usd: clampCpmUsd(map.taplinks_cpm_usd),
     bot_token_configured: Boolean(effectiveToken),
     bot_token_masked: maskSecret(effectiveToken),
   });
@@ -161,6 +168,11 @@ export const onRequestPost: PagesHandler = async ({ request, env }) => {
 
     if (key === 'telegram_bot_username' || key === 'telegram_miniapp_short_name') {
       await setSetting(env.DB, key, sanitizeTelegramSlug(raw));
+      continue;
+    }
+
+    if (key === 'taplinks_cpm_usd') {
+      await setSetting(env.DB, key, String(clampCpmUsd(raw)));
       continue;
     }
 
