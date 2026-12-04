@@ -9,6 +9,7 @@ export interface PublicAppConfig {
   adsgram_block_id: string;
   adsgram_block_id_2: string;
   download_ad_count: number;
+  second_api_ad_count: number;
   monetag_zone_id: string;
   richads_pub_id: string;
   gigapub_id: string;
@@ -34,6 +35,7 @@ export const DEFAULT_APP_CONFIG: PublicAppConfig = {
   adsgram_block_id: '',
   adsgram_block_id_2: '',
   download_ad_count: 2,
+  second_api_ad_count: 2,
   monetag_zone_id: '',
   richads_pub_id: '',
   gigapub_id: '',
@@ -388,61 +390,21 @@ async function runAdsGramBlock(blockId: string): Promise<SingleAdOutcome> {
   }
 }
 
-async function runLegacyProvider(config: PublicAppConfig): Promise<SingleAdOutcome> {
-  const providerId = getActiveProviderId(config);
-  if (!providerId) return 'no_fill_or_error';
-
+async function runMonetagZone(zoneId: string): Promise<SingleAdOutcome> {
+  const cleanId = zoneId.trim();
+  if (!cleanId) return 'no_fill_or_error';
   try {
-    if (config.ad_provider === 'adsgram') {
-      const primaryOutcome = await runAdsGramBlock(providerId);
-      if (primaryOutcome !== 'no_fill_or_error') {
-        return primaryOutcome;
-      }
-      const secondBlock = config.adsgram_block_id_2.trim();
-      if (secondBlock && secondBlock !== providerId) {
-        return await runAdsGramBlock(secondBlock);
-      }
-      return 'no_fill_or_error';
+    const fnName = `show_${cleanId}`;
+    if (typeof window[fnName] !== 'function') {
+      await loadExternalScript('https://libtl.com/sdk.js', {
+        'data-zone': cleanId,
+        'data-sdk': fnName,
+      });
     }
-
-    if (config.ad_provider === 'monetag') {
-      const fnName = `show_${providerId}`;
-      if (typeof window[fnName] !== 'function') {
-        await loadExternalScript('https://libtl.com/sdk.js', {
-          'data-zone': providerId,
-          'data-sdk': fnName,
-        });
-      }
-      const fn = window[fnName];
-      if (typeof fn !== 'function') return 'no_fill_or_error';
-      await (fn as () => Promise<void>)();
-      return 'completed';
-    }
-
-    if (config.ad_provider === 'gigapub') {
-      if (typeof window.showGiga !== 'function') {
-        await loadExternalScript(
-          `https://ad.gigapub.tech/script?id=${encodeURIComponent(providerId)}`
-        );
-      }
-      if (typeof window.showGiga !== 'function') return 'no_fill_or_error';
-      await window.showGiga();
-      return 'completed';
-    }
-
-    if (config.ad_provider === 'richads') {
-      if (!window.TelegramAdsController) {
-        await loadExternalScript('https://richinfo.co/richpartners/telegram/js/tg-ob.js');
-      }
-      if (!window.TelegramAdsController) return 'no_fill_or_error';
-      window.TelegramAdsController.initialize({ pubId: providerId });
-      if (window.TelegramAdsController.triggerNativeNotification) {
-        await window.TelegramAdsController.triggerNativeNotification();
-      }
-      return 'completed';
-    }
-
-    return 'no_fill_or_error';
+    const fn = window[fnName];
+    if (typeof fn !== 'function') return 'no_fill_or_error';
+    await (fn as () => Promise<void>)();
+    return 'completed';
   } catch (err) {
     if (err && typeof err === 'object') {
       const rec = err as Record<string, unknown>;
@@ -452,6 +414,84 @@ async function runLegacyProvider(config: PublicAppConfig): Promise<SingleAdOutco
     }
     return 'no_fill_or_error';
   }
+}
+
+async function runGigaPubId(gigaId: string): Promise<SingleAdOutcome> {
+  const cleanId = gigaId.trim();
+  if (!cleanId) return 'no_fill_or_error';
+  try {
+    if (typeof window.showGiga !== 'function') {
+      await loadExternalScript(
+        `https://ad.gigapub.tech/script?id=${encodeURIComponent(cleanId)}`
+      );
+    }
+    if (typeof window.showGiga !== 'function') return 'no_fill_or_error';
+    await window.showGiga();
+    return 'completed';
+  } catch (err) {
+    if (err && typeof err === 'object') {
+      const rec = err as Record<string, unknown>;
+      if (isUserClosedReason(rec.reason) || isUserClosedReason(rec.description)) {
+        return 'cancelled';
+      }
+    }
+    return 'no_fill_or_error';
+  }
+}
+
+async function runRichAdsPubId(pubId: string): Promise<SingleAdOutcome> {
+  const cleanId = pubId.trim();
+  if (!cleanId) return 'no_fill_or_error';
+  try {
+    if (!window.TelegramAdsController) {
+      await loadExternalScript('https://richinfo.co/richpartners/telegram/js/tg-ob.js');
+    }
+    if (!window.TelegramAdsController) return 'no_fill_or_error';
+    window.TelegramAdsController.initialize({ pubId: cleanId });
+    if (window.TelegramAdsController.triggerNativeNotification) {
+      await window.TelegramAdsController.triggerNativeNotification();
+    }
+    return 'completed';
+  } catch (err) {
+    if (err && typeof err === 'object') {
+      const rec = err as Record<string, unknown>;
+      if (isUserClosedReason(rec.reason) || isUserClosedReason(rec.description)) {
+        return 'cancelled';
+      }
+    }
+    return 'no_fill_or_error';
+  }
+}
+
+async function runLegacyProvider(config: PublicAppConfig): Promise<SingleAdOutcome> {
+  const providerId = getActiveProviderId(config);
+  if (!providerId) return 'no_fill_or_error';
+
+  if (config.ad_provider === 'adsgram') {
+    const primaryOutcome = await runAdsGramBlock(providerId);
+    if (primaryOutcome !== 'no_fill_or_error') {
+      return primaryOutcome;
+    }
+    const secondBlock = config.adsgram_block_id_2.trim();
+    if (secondBlock && secondBlock !== providerId) {
+      return await runAdsGramBlock(secondBlock);
+    }
+    return 'no_fill_or_error';
+  }
+
+  if (config.ad_provider === 'monetag') {
+    return runMonetagZone(providerId);
+  }
+
+  if (config.ad_provider === 'gigapub') {
+    return runGigaPubId(providerId);
+  }
+
+  if (config.ad_provider === 'richads') {
+    return runRichAdsPubId(providerId);
+  }
+
+  return 'no_fill_or_error';
 }
 
 /**
@@ -623,6 +663,102 @@ export async function runSecondaryAd(
   }
 
   return runTapLinkAd(config);
+}
+
+interface AdQueueSlot {
+  key: string;
+  run: () => Promise<SingleAdOutcome>;
+}
+
+function buildMultiNetworkTapLinkQueue(config: PublicAppConfig): AdQueueSlot[] {
+  const slots: AdQueueSlot[] = [];
+  const seen = new Set<string>();
+  const pushSlot = (key: string, run: () => Promise<SingleAdOutcome>) => {
+    if (seen.has(key)) return;
+    seen.add(key);
+    slots.push({ key, run });
+  };
+
+  if (isCleanAdsRewardedActive(config)) {
+    const plId = extractCleanAdsPlacementId(config.cleanads_rewarded_placement_id);
+    pushSlot(`cleanads_r:${plId}`, async () =>
+      (await runCleanAdsUnitDetailed(plId, config.cleanads_test_mode, true)).outcome
+    );
+  }
+
+  const addLegacyProvider = (provider: AdProvider, id: string) => {
+    const clean = id.trim();
+    if (!clean) return;
+    if (provider === 'adsgram') {
+      pushSlot(`adsgram:${clean}`, () => runAdsGramBlock(clean));
+    } else if (provider === 'monetag') {
+      pushSlot(`monetag:${clean}`, () => runMonetagZone(clean));
+    } else if (provider === 'gigapub') {
+      pushSlot(`gigapub:${clean}`, () => runGigaPubId(clean));
+    } else if (provider === 'richads') {
+      pushSlot(`richads:${clean}`, () => runRichAdsPubId(clean));
+    }
+  };
+
+  // Slot 1: Active primary provider (when reward_ad_enabled is on, or fallback)
+  if (config.ad_provider === 'adsgram') addLegacyProvider('adsgram', config.adsgram_block_id);
+  if (config.ad_provider === 'monetag') addLegacyProvider('monetag', config.monetag_zone_id);
+  if (config.ad_provider === 'gigapub') addLegacyProvider('gigapub', config.gigapub_id);
+  if (config.ad_provider === 'richads') addLegacyProvider('richads', config.richads_pub_id);
+
+  // Slot 2: Second AdsGram Block ID
+  if (config.adsgram_block_id_2.trim()) {
+    addLegacyProvider('adsgram', config.adsgram_block_id_2);
+  }
+
+  // Slots 3+: Any additional configured ad networks filled in Admin Settings
+  if (config.adsgram_block_id.trim()) addLegacyProvider('adsgram', config.adsgram_block_id);
+  if (config.monetag_zone_id.trim()) addLegacyProvider('monetag', config.monetag_zone_id);
+  if (isCleanAdsInterstitialActive(config)) {
+    const plId = extractCleanAdsPlacementId(config.cleanads_interstitial_placement_id);
+    pushSlot(`cleanads_i:${plId}`, async () =>
+      (await runCleanAdsUnitDetailed(plId, config.cleanads_test_mode, false)).outcome
+    );
+  }
+  if (config.gigapub_id.trim()) addLegacyProvider('gigapub', config.gigapub_id);
+  if (config.richads_pub_id.trim()) addLegacyProvider('richads', config.richads_pub_id);
+
+  return slots;
+}
+
+/**
+ * Runs step N (1-based) of a TapLink unlock flow by rotating through all configured ad networks
+ * (e.g., Step 1 = AdsGram 1, Step 2 = AdsGram 2, Step 3 = Monetag, Step 4 = CleanAds / GigaPub / RichAds)
+ * with automatic fallback on no_fill so unlocks never stall.
+ */
+export async function runTapLinkAdStep(
+  config: PublicAppConfig,
+  stepNumber: number
+): Promise<'completed' | 'skipped' | 'cancelled'> {
+  if (stepNumber <= 1) {
+    return runTapLinkAd(config);
+  }
+
+  const queue = buildMultiNetworkTapLinkQueue(config);
+  if (queue.length === 0) {
+    return 'skipped';
+  }
+
+  const startIdx = (stepNumber - 1) % queue.length;
+  const orderedSlots = [...queue.slice(startIdx), ...queue.slice(0, startIdx)];
+
+  for (const slot of orderedSlots) {
+    const outcome = await slot.run();
+    if (outcome === 'completed') {
+      lastAdShownAt = Date.now();
+      return 'completed';
+    }
+    if (outcome === 'cancelled') {
+      return 'cancelled';
+    }
+  }
+
+  return 'skipped';
 }
 
 export async function fetchPublicAppConfig(): Promise<PublicAppConfig> {

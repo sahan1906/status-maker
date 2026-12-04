@@ -706,7 +706,7 @@ export function TapLinksView({ appConfig, tgContext, onPreviewCode }: TapLinksVi
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-amber-400">
-                    TapLink Ready · {createdLink.required_ads === 2 ? '2 Ads Unlock' : '1 Ad Unlock'}
+                    TapLink Ready · {(createdLink.required_ads || 1) > 1 ? `${createdLink.required_ads} Ads Unlock` : '1 Ad Unlock'}
                   </p>
                   <h2 className="text-base font-semibold text-white truncate mt-0.5">
                     {createdLink.title}
@@ -854,9 +854,9 @@ export function TapLinksView({ appConfig, tgContext, onPreviewCode }: TapLinksVi
                           <span className="text-[11px] font-mono text-zinc-500 shrink-0">
                             /{item.code}
                           </span>
-                          {item.required_ads === 2 && (
+                          {(item.required_ads || 1) > 1 && (
                             <span className="text-[11px] font-mono text-amber-400 shrink-0">
-                              · 2 Ads
+                              · {item.required_ads} Ads
                             </span>
                           )}
                         </div>

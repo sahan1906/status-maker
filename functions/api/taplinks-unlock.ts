@@ -1,5 +1,6 @@
 import { jsonResponse } from '../_lib/security';
 import {
+  clampRequiredAds,
   ensureTapLinksTables,
   recordTapLinkEvent,
   resolveVisitorKey,
@@ -41,24 +42,26 @@ export const onRequestPost: PagesHandler = async ({ request, env }) => {
     return jsonResponse({ error: 'Destination URL is no longer valid.' }, 400);
   }
 
-  const requiredAds: 1 | 2 = Number(row.required_ads) === 2 ? 2 : 1;
+  const requiredAds = clampRequiredAds(row.required_ads, 1, 6, 1);
   const adsCompletedRaw = Number(body.ads_completed);
   const adsCompleted = Number.isFinite(adsCompletedRaw) ? Math.floor(adsCompletedRaw) : 1;
-  if (requiredAds === 2 && adsCompleted < 2) {
-    return jsonResponse({ error: 'Please watch both short ads to unlock this link.' }, 400);
+  if (requiredAds > 1 && adsCompleted < requiredAds) {
+    return jsonResponse(
+      { error: `Please watch all ${requiredAds} short ads to unlock this link.` },
+      400
+    );
   }
 
   const initData = typeof body.initData === 'string' ? body.initData : '';
   const visitorId = typeof body.visitor_id === 'string' ? body.visitor_id : '';
   const visitorKey = await resolveVisitorKey(env, request, initData, visitorId);
 
-  const eventWrites = [
+  const eventWrites: Array<Promise<unknown>> = [
     env.DB.prepare('UPDATE taplinks SET unlocks = unlocks + ? WHERE code = ?')
       .bind(requiredAds, code)
       .run(),
-    recordTapLinkEvent(env.DB, row.code, 'unlock', visitorKey),
   ];
-  if (requiredAds === 2) {
+  for (let i = 0; i < requiredAds; i += 1) {
     eventWrites.push(recordTapLinkEvent(env.DB, row.code, 'unlock', visitorKey));
   }
   await Promise.all(eventWrites);

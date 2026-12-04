@@ -299,11 +299,18 @@ export function clampCpmUsd(raw: unknown): number {
   return Number(Math.max(0.1, Math.min(50, n)).toFixed(2));
 }
 
+export function clampRequiredAds(raw: unknown, min = 1, max = 6, fallback = 1): number {
+  const n = Number.parseInt(String(raw ?? fallback), 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
 export async function getTapLinkBaseConfig(db: D1Database): Promise<{
   botUsername: string;
   miniAppShortName: string;
   siteName: string;
   cpmUsd: number;
+  secondApiAdCount: number;
 }> {
   const map = await getAllSettingsMap(db);
   return {
@@ -311,6 +318,7 @@ export async function getTapLinkBaseConfig(db: D1Database): Promise<{
     miniAppShortName: (map.telegram_miniapp_short_name || '').trim(),
     siteName: map.site_name || 'ReelCraft',
     cpmUsd: clampCpmUsd(map.taplinks_cpm_usd),
+    secondApiAdCount: clampRequiredAds(map.second_api_ad_count, 2, 6, 2),
   };
 }
 
@@ -503,10 +511,10 @@ export async function createTapLinkRecord(params: {
   creatorType: 'app' | 'api';
   creatorRef: string;
   creatorLabel: string;
-  requiredAds?: 1 | 2;
+  requiredAds?: number;
 }): Promise<{ ok: true; row: TapLinkRow } | { ok: false; error: string; status: number }> {
   await ensureTapLinksTables(params.db);
-  const requiredAds: 1 | 2 = params.requiredAds === 2 ? 2 : 1;
+  const requiredAds = clampRequiredAds(params.requiredAds, 1, 6, 1);
 
   let code = params.alias || '';
   if (code) {

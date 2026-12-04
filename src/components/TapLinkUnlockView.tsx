@@ -12,8 +12,8 @@ import {
 } from 'lucide-react';
 import {
   PublicAppConfig,
-  runSecondaryAd,
   runTapLinkAd,
+  runTapLinkAdStep,
   shouldTriggerTapLinkAd,
 } from '../lib/adNetworks';
 import {
@@ -132,7 +132,8 @@ export function TapLinkUnlockView({
   }, [code, tgContext.initData]);
 
   const hasAdGate = shouldTriggerTapLinkAd(appConfig);
-  const requiredAds = hasAdGate ? (meta?.required_ads === 2 ? 2 : 1) : 0;
+  const rawRequiredAds = Math.max(1, Math.min(6, Number(meta?.required_ads) || 1));
+  const requiredAds = hasAdGate ? rawRequiredAds : 0;
 
   const handleContinueClick = async () => {
     if (!meta || unlocking) return;
@@ -146,13 +147,13 @@ export function TapLinkUnlockView({
         for (let step = adsWatched + 1; step <= requiredAds; step += 1) {
           setActiveAdStep(step);
           const adResult =
-            step === 1 ? await runTapLinkAd(appConfig) : await runSecondaryAd(appConfig);
+            step === 1 ? await runTapLinkAd(appConfig) : await runTapLinkAdStep(appConfig, step);
           if (adResult === 'cancelled') {
             setStatusMessage(
               step > 1
                 ? `Ad ${step - 1} of ${requiredAds} finished! Please watch Ad ${step} of ${requiredAds} to unlock the link.`
-                : requiredAds === 2
-                  ? 'Please finish watching both short ads to unlock the destination link.'
+                : requiredAds > 1
+                  ? `Please finish watching all ${requiredAds} short ads to unlock the destination link.`
                   : 'Please finish watching the short ad to unlock the destination link.'
             );
             return;
@@ -297,10 +298,10 @@ export function TapLinkUnlockView({
                 <p className="text-xs text-zinc-400 leading-relaxed">
                   {!hasAdGate
                     ? 'Your link is ready. Tap below to open the verified destination.'
-                    : requiredAds === 2
+                    : requiredAds > 1
                       ? adsWatched > 0
-                        ? `Ad ${adsWatched} of ${requiredAds} finished — watch 1 more short ad to open the destination link.`
-                        : 'Watch 2 short sponsored ads to continue straight to the destination link.'
+                        ? `Ad ${adsWatched} of ${requiredAds} finished — watch ${requiredAds - adsWatched} more short ad${requiredAds - adsWatched > 1 ? 's' : ''} to open the destination link.`
+                        : `Watch ${requiredAds} short sponsored ads to continue straight to the destination link.`
                       : 'Watch 1 short sponsored ad to continue straight to the destination link.'}
                 </p>
 

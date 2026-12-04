@@ -51,6 +51,7 @@ interface AdminSettings {
   adsgram_block_id: string;
   adsgram_block_id_2: string;
   download_ad_count: number;
+  second_api_ad_count: number;
   monetag_zone_id: string;
   richads_pub_id: string;
   gigapub_id: string;
@@ -167,6 +168,7 @@ const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
   adsgram_block_id: '',
   adsgram_block_id_2: '',
   download_ad_count: 2,
+  second_api_ad_count: 2,
   monetag_zone_id: '',
   richads_pub_id: '',
   gigapub_id: '',
@@ -445,6 +447,7 @@ export function AdminConsole({ onExitToApp, onConfigUpdated }: AdminConsoleProps
         adsgram_block_id: settings.adsgram_block_id,
         adsgram_block_id_2: settings.adsgram_block_id_2,
         download_ad_count: settings.download_ad_count === 1 ? 1 : 2,
+        second_api_ad_count: Math.max(2, Math.min(6, settings.second_api_ad_count || 2)),
         monetag_zone_id: settings.monetag_zone_id,
         richads_pub_id: settings.richads_pub_id,
         gigapub_id: settings.gigapub_id,
@@ -1468,6 +1471,26 @@ export function AdminConsole({ onExitToApp, onConfigUpdated }: AdminConsoleProps
                   </label>
 
                   <label className="block space-y-1.5">
+                    <span className="text-xs text-zinc-400">2nd API Ads (shorten-2x)</span>
+                    <select
+                      value={String(Math.max(2, Math.min(6, settings.second_api_ad_count || 2)))}
+                      onChange={(e) =>
+                        setSettings((s) => ({
+                          ...s,
+                          second_api_ad_count: Math.max(2, Math.min(6, Number(e.target.value) || 2)),
+                        }))
+                      }
+                      className="w-full min-h-[44px] px-3 text-sm rounded-xl bg-[#08080A] border border-white/10 text-white focus:outline-none focus:border-white/40"
+                    >
+                      <option value="2">2 Ads (Default)</option>
+                      <option value="3">3 Ads (Multi-Network)</option>
+                      <option value="4">4 Ads (Multi-Network)</option>
+                      <option value="5">5 Ads (Multi-Network)</option>
+                      <option value="6">6 Ads (Multi-Network)</option>
+                    </select>
+                  </label>
+
+                  <label className="block space-y-1.5">
                     <span className="text-xs text-zinc-400">Monetag Zone ID</span>
                     <input
                       type="text"
@@ -1489,7 +1512,7 @@ export function AdminConsole({ onExitToApp, onConfigUpdated }: AdminConsoleProps
                     />
                   </label>
 
-                  <label className="block space-y-1.5 sm:col-span-2 lg:col-span-1">
+                  <label className="block space-y-1.5">
                     <span className="text-xs text-zinc-400">GigaPub ID</span>
                     <input
                       type="text"
@@ -1500,6 +1523,11 @@ export function AdminConsole({ onExitToApp, onConfigUpdated }: AdminConsoleProps
                     />
                   </label>
                 </div>
+                <p className="text-[11px] text-zinc-500 leading-relaxed">
+                  Only the 2nd API (<code className="font-mono text-zinc-400">shorten-2x</code> /{' '}
+                  <code className="font-mono text-zinc-400">bulk-2x</code>) uses the{' '}
+                  <strong className="text-zinc-300">2nd API Ads</strong> count above and rotates through all filled networks (AdsGram 1 → AdsGram 2 → Monetag → CleanAds → GigaPub → RichAds). The 1st API always stays at 1 ad.
+                </p>
               </div>
 
               {/* CleanAds Monetization (Rewarded + Interstitial) */}
@@ -2363,6 +2391,7 @@ export function AdminConsole({ onExitToApp, onConfigUpdated }: AdminConsoleProps
         {/* TapLinks & Verified Developer API Tab */}
         {activeTab === 'taplinks' && (() => {
           const origin = typeof window !== 'undefined' ? window.location.origin : 'https://your-domain.pages.dev';
+          const secondApiAds = Math.max(2, Math.min(6, settings.second_api_ad_count || 2));
           const singleCurl = `curl -X POST "${origin}/api/v1/taplinks/shorten" \\\n  -H "Authorization: Bearer YOUR_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"url":"https://example.com/offer","title":"Special Pack","alias":"my-pack"}'`;
           const bulkCurl = `curl -X POST "${origin}/api/v1/taplinks/bulk" \\\n  -H "Authorization: Bearer YOUR_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"links":[{"url":"https://example.com/1","title":"Link 1"},{"url":"https://example.com/2","title":"Link 2"}]}'`;
           const single2xCurl = `curl -X POST "${origin}/api/v1/taplinks/shorten-2x" \\\n  -H "Authorization: Bearer YOUR_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"url":"https://example.com/offer","title":"VIP 2-Ad Pack","alias":"vip-pack"}'`;
@@ -2924,12 +2953,12 @@ export function AdminConsole({ onExitToApp, onConfigUpdated }: AdminConsoleProps
                     },
                     {
                       id: 'doc-single-2x',
-                      label: '3. Single Shorten (2 Ads) — POST /api/v1/taplinks/shorten-2x',
+                      label: `3. Single Shorten (${secondApiAds} Ads) — POST /api/v1/taplinks/shorten-2x`,
                       code: single2xCurl,
                     },
                     {
                       id: 'doc-bulk-2x',
-                      label: '4. Bulk Shorten (2 Ads, up to 50 URLs) — POST /api/v1/taplinks/bulk-2x',
+                      label: `4. Bulk Shorten (${secondApiAds} Ads, up to 50 URLs) — POST /api/v1/taplinks/bulk-2x`,
                       code: bulk2xCurl,
                     },
                     {
@@ -2982,7 +3011,9 @@ export function AdminConsole({ onExitToApp, onConfigUpdated }: AdminConsoleProps
                   </p>
                 ) : (
                   <div className="space-y-2">
-                    {tapLinkRecent.map((row) => (
+                    {tapLinkRecent.map((row) => {
+                      const reqAds = Math.max(1, Math.min(6, row.required_ads || 1));
+                      return (
                       <div
                         key={row.id}
                         className="rounded-xl bg-[#08080A] border border-white/10 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -2996,7 +3027,7 @@ export function AdminConsole({ onExitToApp, onConfigUpdated }: AdminConsoleProps
                               /{row.code}
                             </span>
                             <span className="text-[11px] text-zinc-500 shrink-0">
-                              · {row.creator_label} · {row.required_ads === 2 ? '2 Ads' : '1 Ad'}
+                              · {row.creator_label} · {reqAds} {reqAds === 1 ? 'Ad' : 'Ads'}
                             </span>
                           </div>
                           <p className="text-[11px] font-mono text-zinc-400 truncate">
@@ -3037,7 +3068,8 @@ export function AdminConsole({ onExitToApp, onConfigUpdated }: AdminConsoleProps
                           </button>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

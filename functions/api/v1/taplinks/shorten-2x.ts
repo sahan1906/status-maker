@@ -37,6 +37,9 @@ export const onRequestPost: PagesHandler = async ({ request, env }) => {
     return devApiJsonResponse({ ok: false, error: validatedAlias.error }, 400);
   }
 
+  const baseCfg = await getTapLinkBaseConfig(env.DB);
+  const requiredAds = baseCfg.secondApiAdCount;
+
   const title = sanitizeTitle(body.title) || validatedUrl.host;
   const created = await createTapLinkRecord({
     db: env.DB,
@@ -46,7 +49,7 @@ export const onRequestPost: PagesHandler = async ({ request, env }) => {
     creatorType: 'api',
     creatorRef: auth.keyRow.id,
     creatorLabel: `API · ${auth.keyRow.name}`,
-    requiredAds: 2,
+    requiredAds,
   });
 
   if (!created.ok) {
@@ -61,7 +64,6 @@ export const onRequestPost: PagesHandler = async ({ request, env }) => {
     .bind(Date.now(), auth.keyRow.id)
     .run();
 
-  const baseCfg = await getTapLinkBaseConfig(env.DB);
   const urls = buildTapLinkUrls(
     created.row.code,
     origin,
@@ -75,7 +77,7 @@ export const onRequestPost: PagesHandler = async ({ request, env }) => {
       code: created.row.code,
       title: created.row.title,
       destination_url: created.row.destination_url,
-      required_ads: 2,
+      required_ads: requiredAds,
       ...urls,
       created_at: new Date(created.row.created_at).toISOString(),
     },

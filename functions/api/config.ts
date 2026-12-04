@@ -17,6 +17,12 @@ function parseDownloadAdCount(raw?: string): number {
   return raw === '1' ? 1 : 2;
 }
 
+function parseSecondApiAdCount(raw?: string): number {
+  const n = Number.parseInt(raw || '2', 10);
+  if (!Number.isFinite(n)) return 2;
+  return Math.max(2, Math.min(6, n));
+}
+
 export const onRequestGet: PagesHandler = async ({ env }) => {
   try {
     const map = await getAllSettingsMap(env.DB);
@@ -29,6 +35,7 @@ export const onRequestGet: PagesHandler = async ({ env }) => {
       adsgram_block_id: map.adsgram_block_id || '',
       adsgram_block_id_2: map.adsgram_block_id_2 || '',
       download_ad_count: parseDownloadAdCount(map.download_ad_count),
+      second_api_ad_count: parseSecondApiAdCount(map.second_api_ad_count),
       monetag_zone_id: map.monetag_zone_id || '',
       richads_pub_id: map.richads_pub_id || '',
       gigapub_id: map.gigapub_id || '',
@@ -62,6 +69,7 @@ export const onRequestGet: PagesHandler = async ({ env }) => {
       adsgram_block_id: '',
       adsgram_block_id_2: '',
       download_ad_count: 2,
+      second_api_ad_count: 2,
       monetag_zone_id: '',
       richads_pub_id: '',
       gigapub_id: '',

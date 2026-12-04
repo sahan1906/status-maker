@@ -1,5 +1,6 @@
 import {
   buildTapLinkUrls,
+  clampRequiredAds,
   devApiCorsPreflight,
   devApiJsonResponse,
   extractDestinationHost,
@@ -48,7 +49,7 @@ export const onRequestGet: PagesHandler = async ({ request, env }) => {
     destination_host: extractDestinationHost(row.destination_url),
     clicks: Number(row.clicks) || 0,
     unlocks: Number(row.unlocks) || 0,
-    required_ads: Number(row.required_ads) === 2 ? 2 : 1,
+    required_ads: clampRequiredAds(row.required_ads, 1, 6, 1),
     created_at: new Date(Number(row.created_at) || Date.now()).toISOString(),
     ...buildTapLinkUrls(row.code, url.origin, baseCfg.botUsername, baseCfg.miniAppShortName),
   }));

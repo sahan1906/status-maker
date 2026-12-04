@@ -31,6 +31,12 @@ function clampCpmUsd(raw: unknown): number {
   return Number(Math.max(0.1, Math.min(50, n)).toFixed(2));
 }
 
+function clampSecondApiAdCount(raw: unknown): number {
+  const n = Number.parseInt(String(raw ?? '2'), 10);
+  if (!Number.isFinite(n)) return 2;
+  return Math.max(2, Math.min(6, n));
+}
+
 function sanitizeChannelId(raw: unknown): string {
   return String(raw || '')
     .trim()
@@ -97,6 +103,7 @@ export const onRequestGet: PagesHandler = async ({ request, env }) => {
     adsgram_block_id: map.adsgram_block_id || '',
     adsgram_block_id_2: map.adsgram_block_id_2 || '',
     download_ad_count: map.download_ad_count === '1' ? 1 : 2,
+    second_api_ad_count: clampSecondApiAdCount(map.second_api_ad_count),
     monetag_zone_id: map.monetag_zone_id || '',
     richads_pub_id: map.richads_pub_id || '',
     gigapub_id: map.gigapub_id || '',
@@ -181,6 +188,11 @@ export const onRequestPost: PagesHandler = async ({ request, env }) => {
     if (key === 'download_ad_count') {
       const count = String(raw) === '1' || Number(raw) === 1 ? '1' : '2';
       await setSetting(env.DB, key, count);
+      continue;
+    }
+
+    if (key === 'second_api_ad_count') {
+      await setSetting(env.DB, key, String(clampSecondApiAdCount(raw)));
       continue;
     }
 

@@ -29,7 +29,7 @@ interface LocalTapLink {
   creator_label: string;
   clicks: number;
   unlocks: number;
-  required_ads: 1 | 2;
+  required_ads: number;
   created_at: number;
 }
 
@@ -82,6 +82,7 @@ const settingsMap = new Map<string, string>([
   ['adsgram_block_id', ''],
   ['adsgram_block_id_2', ''],
   ['download_ad_count', '2'],
+  ['second_api_ad_count', '2'],
   ['monetag_zone_id', ''],
   ['richads_pub_id', ''],
   ['gigapub_id', ''],
@@ -112,6 +113,7 @@ const PUBLIC_KEYS = [
   'adsgram_block_id',
   'adsgram_block_id_2',
   'download_ad_count',
+  'second_api_ad_count',
   'monetag_zone_id',
   'richads_pub_id',
   'gigapub_id',
@@ -231,6 +233,9 @@ async function startServer() {
         out[key] = Number.isFinite(parsed) ? Math.max(1, Math.min(10, parsed)) : 1;
       } else if (key === 'download_ad_count') {
         out[key] = val === '1' ? 1 : 2;
+      } else if (key === 'second_api_ad_count') {
+        const parsed = Number.parseInt(val || '2', 10);
+        out[key] = Number.isFinite(parsed) ? Math.max(2, Math.min(6, parsed)) : 2;
       } else {
         out[key] = val;
       }
@@ -329,6 +334,10 @@ async function startServer() {
       adsgram_block_id: settingsMap.get('adsgram_block_id') || '',
       adsgram_block_id_2: settingsMap.get('adsgram_block_id_2') || '',
       download_ad_count: settingsMap.get('download_ad_count') === '1' ? 1 : 2,
+      second_api_ad_count: Math.max(
+        2,
+        Math.min(6, Number.parseInt(settingsMap.get('second_api_ad_count') || '2', 10) || 2)
+      ),
       monetag_zone_id: settingsMap.get('monetag_zone_id') || '',
       richads_pub_id: settingsMap.get('richads_pub_id') || '',
       gigapub_id: settingsMap.get('gigapub_id') || '',
@@ -374,6 +383,11 @@ async function startServer() {
       }
       if (key === 'download_ad_count') {
         settingsMap.set(key, String(raw) === '1' || Number(raw) === 1 ? '1' : '2');
+        continue;
+      }
+      if (key === 'second_api_ad_count') {
+        const n = Number.parseInt(String(raw ?? '2'), 10);
+        settingsMap.set(key, String(Number.isFinite(n) ? Math.max(2, Math.min(6, n)) : 2));
         continue;
       }
       if (key === 'ad_provider') {
@@ -755,18 +769,18 @@ async function startServer() {
       res.status(404).json({ error: 'TapLink not found.' });
       return;
     }
+    const requiredAds = Math.max(1, Math.min(6, row.required_ads || 1));
     const adsCompleted = Number.isFinite(Number(req.body?.ads_completed)) ? Math.floor(Number(req.body?.ads_completed)) : 1;
-    if (row.required_ads === 2 && adsCompleted < 2) {
-      res.status(400).json({ error: 'Please watch both short ads to unlock this link.' });
+    if (requiredAds > 1 && adsCompleted < requiredAds) {
+      res.status(400).json({ error: `Please watch all ${requiredAds} short ads to unlock this link.` });
       return;
     }
-    row.unlocks += row.required_ads;
+    row.unlocks += requiredAds;
     const rawVis = String(req.body?.visitor_id || req.headers['x-visitor-id'] || '').trim();
     const visKey = rawVis
       ? `web_${sha256Node(rawVis).slice(0, 16)}`
       : `fp_${sha256Node(`${req.ip || 'local'}|${req.headers['user-agent'] || ''}`).slice(0, 16)}`;
-    tapLinkEvents.push({ code: row.code, event_type: 'unlock', visitor_key: visKey, created_at: Date.now() });
-    if (row.required_ads === 2) {
+    for (let i = 0; i < requiredAds; i += 1) {
       tapLinkEvents.push({ code: row.code, event_type: 'unlock', visitor_key: visKey, created_at: Date.now() });
     }
     res.json({
@@ -774,7 +788,7 @@ async function startServer() {
       code: row.code,
       title: row.title,
       destination_url: row.destination_url,
-      required_ads: row.required_ads,
+      required_ads: requiredAds,
       unlocks: row.unlocks,
     });
   });
@@ -942,13 +956,19 @@ async function startServer() {
     res.json({ ok: true, partner: auth.key.name, daily_limit: auth.key.daily_limit, total: own.length, links: own });
   });
 
-  const handleV1ShortenLocal = (requiredAds: 1 | 2) => (req: Request, res: Response) => {
+  const getLocalSecondApiAdCount = () => {
+    const n = Number.parseInt(settingsMap.get('second_api_ad_count') || '2', 10);
+    return Number.isFinite(n) ? Math.max(2, Math.min(6, n)) : 2;
+  };
+
+  const handleV1ShortenLocal = (mode: '1x' | '2x') => (req: Request, res: Response) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     const auth = verifyDevKeyLocal(req);
     if (!auth.ok) {
       res.status(auth.status).json({ ok: false, error: auth.error });
       return;
     }
+    const requiredAds = mode === '2x' ? getLocalSecondApiAdCount() : 1;
     const origin = getReqOrigin(req);
     const checked = validateTlUrl(req.body?.url, origin);
     if (!checked.ok) {
@@ -988,13 +1008,14 @@ async function startServer() {
     });
   };
 
-  const handleV1BulkLocal = (requiredAds: 1 | 2) => (req: Request, res: Response) => {
+  const handleV1BulkLocal = (mode: '1x' | '2x') => (req: Request, res: Response) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     const auth = verifyDevKeyLocal(req);
     if (!auth.ok) {
       res.status(auth.status).json({ ok: false, error: auth.error });
       return;
     }
+    const requiredAds = mode === '2x' ? getLocalSecondApiAdCount() : 1;
     const rawItems = Array.isArray(req.body?.links) ? req.body.links : Array.isArray(req.body?.urls) ? req.body.urls : null;
     if (!rawItems || rawItems.length === 0 || rawItems.length > 50) {
       res.status(400).json({ ok: false, error: 'Provide 1 to 50 items in "links".' });
@@ -1051,10 +1072,10 @@ async function startServer() {
     });
   };
 
-  app.post('/api/v1/taplinks/shorten', handleV1ShortenLocal(1));
-  app.post('/api/v1/taplinks/bulk', handleV1BulkLocal(1));
-  app.post('/api/v1/taplinks/shorten-2x', handleV1ShortenLocal(2));
-  app.post('/api/v1/taplinks/bulk-2x', handleV1BulkLocal(2));
+  app.post('/api/v1/taplinks/shorten', handleV1ShortenLocal('1x'));
+  app.post('/api/v1/taplinks/bulk', handleV1BulkLocal('1x'));
+  app.post('/api/v1/taplinks/shorten-2x', handleV1ShortenLocal('2x'));
+  app.post('/api/v1/taplinks/bulk-2x', handleV1BulkLocal('2x'));
 
   // Protected Admin TapLinks, Developer API Keys & Payouts
   app.get('/api/admin/taplinks', requireAdmin, (req, res) => {

@@ -69,6 +69,7 @@ export const onRequestPost: PagesHandler = async ({ request, env }) => {
 
   const origin = new URL(request.url).origin;
   const baseCfg = await getTapLinkBaseConfig(env.DB);
+  const requiredAds = baseCfg.secondApiAdCount;
 
   const results: Array<Record<string, unknown>> = [];
   let createdCount = 0;
@@ -106,7 +107,7 @@ export const onRequestPost: PagesHandler = async ({ request, env }) => {
       creatorType: 'api',
       creatorRef: auth.keyRow.id,
       creatorLabel: `API · ${auth.keyRow.name}`,
-      requiredAds: 2,
+      requiredAds,
     });
 
     if (!created.ok) {
@@ -127,7 +128,7 @@ export const onRequestPost: PagesHandler = async ({ request, env }) => {
       code: created.row.code,
       title: created.row.title,
       destination_url: created.row.destination_url,
-      required_ads: 2,
+      required_ads: requiredAds,
       ...urls,
     });
   }
@@ -145,7 +146,7 @@ export const onRequestPost: PagesHandler = async ({ request, env }) => {
   return devApiJsonResponse(
     {
       ok: true,
-      required_ads: 2,
+      required_ads: requiredAds,
       total_requested: rawItems.length,
       created: createdCount,
       failed: rawItems.length - createdCount,
