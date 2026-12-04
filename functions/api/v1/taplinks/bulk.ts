@@ -107,6 +107,7 @@ export const onRequestPost: PagesHandler = async ({ request, env }) => {
       creatorType: 'api',
       creatorRef: auth.keyRow.id,
       creatorLabel: `API · ${auth.keyRow.name}`,
+      requiredAds: 1,
     });
 
     if (!created.ok) {
@@ -127,6 +128,7 @@ export const onRequestPost: PagesHandler = async ({ request, env }) => {
       code: created.row.code,
       title: created.row.title,
       destination_url: created.row.destination_url,
+      required_ads: 1,
       ...urls,
     });
   }
@@ -144,6 +146,7 @@ export const onRequestPost: PagesHandler = async ({ request, env }) => {
   return devApiJsonResponse(
     {
       ok: true,
+      required_ads: 1,
       total_requested: rawItems.length,
       created: createdCount,
       failed: rawItems.length - createdCount,

@@ -13,6 +13,9 @@ interface DownloadVideoModalProps {
   open: boolean;
   templateName: string;
   adProviderLabel: string;
+  requiredAds: number;
+  adsWatched: number;
+  currentAdStep: number;
   isTelegram: boolean;
   awaitingAdConfirm: boolean;
   isRunningAd: boolean;
@@ -38,6 +41,9 @@ export function DownloadVideoModal({
   open,
   templateName,
   adProviderLabel,
+  requiredAds,
+  adsWatched,
+  currentAdStep,
   isTelegram,
   awaitingAdConfirm,
   isRunningAd,
@@ -59,6 +65,9 @@ export function DownloadVideoModal({
   onNativeShare,
 }: DownloadVideoModalProps) {
   if (!open) return null;
+
+  const totalRequiredAds = Math.max(1, requiredAds || 1);
+  const nextAdStep = Math.min(totalRequiredAds, Math.max(1, adsWatched + 1));
 
   const handleClose = () => {
     if (isExporting) {
@@ -102,10 +111,18 @@ export function DownloadVideoModal({
           <div className="space-y-4">
             <div className="rounded-xl bg-[#08080A] border border-white/10 p-4 space-y-1.5">
               <p className="text-sm font-semibold text-white">
-                Watch a short ad to download
+                {totalRequiredAds > 1
+                  ? adsWatched > 0
+                    ? `Ad ${adsWatched} of ${totalRequiredAds} complete — watch 1 more ad`
+                    : `Watch ${totalRequiredAds} short ads to download`
+                  : 'Watch a short ad to download'}
               </p>
               <p className="text-xs text-zinc-400 leading-relaxed">
-                Watch a quick {adProviderLabel} ad to unlock your free HD 9:16 MP4 video. Your video will be ready right after the ad finishes.
+                {totalRequiredAds > 1
+                  ? adsWatched > 0
+                    ? `Great! Watch the next quick ${adProviderLabel} ad (${nextAdStep} of ${totalRequiredAds}) to start preparing your free HD 9:16 MP4 video.`
+                    : `Watch ${totalRequiredAds} quick ${adProviderLabel} ads to unlock your free HD 9:16 MP4 video. Your video will prepare right after Ad ${totalRequiredAds}.`
+                  : `Watch a quick ${adProviderLabel} ad to unlock your free HD 9:16 MP4 video. Your video will be ready right after the ad finishes.`}
               </p>
             </div>
 
@@ -124,7 +141,11 @@ export function DownloadVideoModal({
               className="min-h-[50px] w-full px-4 py-3 text-sm font-semibold rounded-xl bg-white text-[#08080A] hover:bg-zinc-200 active:scale-[0.99] flex items-center justify-center gap-2 transition"
             >
               <PlayCircle className="w-4 h-4" />
-              <span>Watch Ad &amp; Download</span>
+              <span>
+                {totalRequiredAds > 1
+                  ? `Watch Ad ${nextAdStep} of ${totalRequiredAds} & Download`
+                  : 'Watch Ad & Download'}
+              </span>
             </button>
           </div>
         )}
@@ -134,9 +155,15 @@ export function DownloadVideoModal({
           <div className="rounded-xl bg-[#08080A] border border-white/10 p-5 flex items-center gap-3">
             <Loader2 className="w-5 h-5 text-white animate-spin shrink-0" />
             <div>
-              <p className="text-sm font-semibold text-white">Opening {adProviderLabel} ad...</p>
+              <p className="text-sm font-semibold text-white">
+                {totalRequiredAds > 1
+                  ? `Opening ${adProviderLabel} ad (${currentAdStep} of ${totalRequiredAds})...`
+                  : `Opening ${adProviderLabel} ad...`}
+              </p>
               <p className="text-xs text-zinc-400 mt-0.5">
-                Your HD video will prepare automatically as soon as the ad completes.
+                {totalRequiredAds > 1 && currentAdStep < totalRequiredAds
+                  ? 'One more quick ad will play right after this to start your HD video.'
+                  : 'Your HD video will prepare automatically as soon as the ad completes.'}
               </p>
             </div>
           </div>

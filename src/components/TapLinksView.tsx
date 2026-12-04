@@ -29,6 +29,7 @@ export interface SavedTapLinkItem {
   title: string;
   destination_url: string;
   destination_host: string;
+  required_ads?: number;
   clicks: number;
   unlocks: number;
   short_url: string;
@@ -129,6 +130,7 @@ export function TapLinksView({ appConfig, tgContext, onPreviewCode }: TapLinksVi
   const [urlInput, setUrlInput] = useState('');
   const [titleInput, setTitleInput] = useState('');
   const [aliasInput, setAliasInput] = useState('');
+  const [requiredAdsChoice, setRequiredAdsChoice] = useState<1 | 2>(1);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -343,6 +345,7 @@ export function TapLinksView({ appConfig, tgContext, onPreviewCode }: TapLinksVi
           url: urlInput.trim(),
           title: titleInput.trim(),
           alias: aliasInput.trim(),
+          required_ads: requiredAdsChoice,
           initData: tgContext.initData,
           creator_ref: effectiveCreatorRef,
           creator_name: effectiveCreatorName,
@@ -644,6 +647,34 @@ export function TapLinksView({ appConfig, tgContext, onPreviewCode }: TapLinksVi
               </label>
             </div>
 
+            <div className="space-y-1.5">
+              <span className="text-xs font-medium text-zinc-400 block">Ads Required to Unlock</span>
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    { value: 1 as const, label: '1 Ad (Standard)' },
+                    { value: 2 as const, label: '2 Ads (Double Ad)' },
+                  ]
+                ).map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => {
+                      haptic('light');
+                      setRequiredAdsChoice(opt.value);
+                    }}
+                    className={`min-h-[44px] px-3 text-xs font-semibold rounded-xl border transition ${
+                      requiredAdsChoice === opt.value
+                        ? 'bg-white text-[#08080A] border-white'
+                        : 'bg-[#08080A] text-zinc-300 border-white/10 hover:border-white/25'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {formError && (
               <p className="text-xs text-red-200 bg-red-500/10 border border-red-500/25 rounded-xl px-3.5 py-2.5">
                 {formError}
@@ -674,7 +705,9 @@ export function TapLinksView({ appConfig, tgContext, onPreviewCode }: TapLinksVi
             <section className="rounded-2xl bg-[#111114] border border-amber-400/35 p-5 space-y-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-xs font-medium text-amber-400">TapLink Ready</p>
+                  <p className="text-xs font-medium text-amber-400">
+                    TapLink Ready · {createdLink.required_ads === 2 ? '2 Ads Unlock' : '1 Ad Unlock'}
+                  </p>
                   <h2 className="text-base font-semibold text-white truncate mt-0.5">
                     {createdLink.title}
                   </h2>
@@ -821,6 +854,11 @@ export function TapLinksView({ appConfig, tgContext, onPreviewCode }: TapLinksVi
                           <span className="text-[11px] font-mono text-zinc-500 shrink-0">
                             /{item.code}
                           </span>
+                          {item.required_ads === 2 && (
+                            <span className="text-[11px] font-mono text-amber-400 shrink-0">
+                              · 2 Ads
+                            </span>
+                          )}
                         </div>
                         <p className="text-xs text-zinc-400 truncate">
                           {item.destination_host}

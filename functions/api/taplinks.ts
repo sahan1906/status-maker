@@ -31,7 +31,7 @@ export const onRequestGet: PagesHandler = async ({ request, env }) => {
     }
 
     const row = await env.DB.prepare(
-      `SELECT id, code, destination_url, title, clicks, unlocks, created_at
+      `SELECT id, code, destination_url, title, clicks, unlocks, required_ads, created_at
        FROM taplinks
        WHERE code = ?`
     )
@@ -60,6 +60,7 @@ export const onRequestGet: PagesHandler = async ({ request, env }) => {
         destination_host: extractDestinationHost(row.destination_url),
         clicks: (Number(row.clicks) || 0) + 1,
         unlocks: Number(row.unlocks) || 0,
+        required_ads: Number(row.required_ads) === 2 ? 2 : 1,
         created_at: new Date(Number(row.created_at) || Date.now()).toISOString(),
         ...urls,
       },
@@ -75,7 +76,7 @@ export const onRequestGet: PagesHandler = async ({ request, env }) => {
       ? identity.creatorRef.slice(3)
       : identity.creatorRef;
     const { results } = await env.DB.prepare(
-      `SELECT id, code, destination_url, title, clicks, unlocks, created_at
+      `SELECT id, code, destination_url, title, clicks, unlocks, required_ads, created_at
        FROM taplinks
        WHERE creator_type = 'app' AND (creator_ref = ? OR creator_ref = ?)
        ORDER BY created_at DESC
@@ -101,7 +102,7 @@ export const onRequestGet: PagesHandler = async ({ request, env }) => {
     if (cleanCodes.length > 0) {
       const placeholders = cleanCodes.map(() => '?').join(', ');
       const { results } = await env.DB.prepare(
-        `SELECT id, code, destination_url, title, clicks, unlocks, created_at
+        `SELECT id, code, destination_url, title, clicks, unlocks, required_ads, created_at
          FROM taplinks
          WHERE code IN (${placeholders})
          ORDER BY created_at DESC`
@@ -128,6 +129,7 @@ export const onRequestGet: PagesHandler = async ({ request, env }) => {
       destination_host: extractDestinationHost(row.destination_url),
       clicks: Number(row.clicks) || 0,
       unlocks: Number(row.unlocks) || 0,
+      required_ads: Number(row.required_ads) === 2 ? 2 : 1,
       created_at: new Date(Number(row.created_at) || Date.now()).toISOString(),
       ...buildTapLinkUrls(row.code, url.origin, baseCfg.botUsername, baseCfg.miniAppShortName),
     }));
@@ -161,6 +163,8 @@ export const onRequestPost: PagesHandler = async ({ request, env }) => {
 
   const identity = await resolveCreatorIdentity(env, initData, fallbackRef, fallbackName);
 
+  const requiredAds: 1 | 2 = Number(body.required_ads) === 2 ? 2 : 1;
+
   const created = await createTapLinkRecord({
     db: env.DB,
     destinationUrl: validatedUrl.url,
@@ -169,6 +173,7 @@ export const onRequestPost: PagesHandler = async ({ request, env }) => {
     creatorType: 'app',
     creatorRef: identity.creatorRef,
     creatorLabel: identity.creatorName || 'Mini App',
+    requiredAds,
   });
 
   if (!created.ok) {
@@ -194,6 +199,7 @@ export const onRequestPost: PagesHandler = async ({ request, env }) => {
         destination_host: validatedUrl.host,
         clicks: 0,
         unlocks: 0,
+        required_ads: created.row.required_ads,
         created_at: new Date(created.row.created_at).toISOString(),
         ...urls,
       },

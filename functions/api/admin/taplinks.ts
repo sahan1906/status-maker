@@ -59,7 +59,7 @@ export const onRequestGet: PagesHandler = async ({ request, env }) => {
        LIMIT 100`
     ).all<Omit<TapLinkApiKeyRow, 'key_hash'>>(),
     env.DB.prepare(
-      `SELECT id, code, destination_url, title, creator_type, creator_ref, creator_label, clicks, unlocks, created_at
+      `SELECT id, code, destination_url, title, creator_type, creator_ref, creator_label, clicks, unlocks, required_ads, created_at
        FROM taplinks
        ORDER BY created_at DESC
        LIMIT 60`
@@ -94,6 +94,7 @@ export const onRequestGet: PagesHandler = async ({ request, env }) => {
     creator_label: row.creator_label || 'Mini App',
     clicks: Number(row.clicks) || 0,
     unlocks: Number(row.unlocks) || 0,
+    required_ads: Number(row.required_ads) === 2 ? 2 : 1,
     created_at: new Date(Number(row.created_at) || Date.now()).toISOString(),
     ...buildTapLinkUrls(row.code, origin, baseCfg.botUsername, baseCfg.miniAppShortName),
   }));

@@ -95,6 +95,8 @@ export const onRequestGet: PagesHandler = async ({ request, env }) => {
     reward_ad_enabled: (map.reward_ad_enabled ?? 'false') === 'true',
     ad_provider: map.ad_provider || 'adsgram',
     adsgram_block_id: map.adsgram_block_id || '',
+    adsgram_block_id_2: map.adsgram_block_id_2 || '',
+    download_ad_count: map.download_ad_count === '1' ? 1 : 2,
     monetag_zone_id: map.monetag_zone_id || '',
     richads_pub_id: map.richads_pub_id || '',
     gigapub_id: map.gigapub_id || '',
@@ -173,6 +175,12 @@ export const onRequestPost: PagesHandler = async ({ request, env }) => {
 
     if (key === 'taplinks_cpm_usd') {
       await setSetting(env.DB, key, String(clampCpmUsd(raw)));
+      continue;
+    }
+
+    if (key === 'download_ad_count') {
+      const count = String(raw) === '1' || Number(raw) === 1 ? '1' : '2';
+      await setSetting(env.DB, key, count);
       continue;
     }
 

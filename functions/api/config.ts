@@ -13,6 +13,10 @@ function parseCpmUsd(raw?: string): number {
   return Number(Math.max(0.1, Math.min(50, n)).toFixed(2));
 }
 
+function parseDownloadAdCount(raw?: string): number {
+  return raw === '1' ? 1 : 2;
+}
+
 export const onRequestGet: PagesHandler = async ({ env }) => {
   try {
     const map = await getAllSettingsMap(env.DB);
@@ -23,6 +27,8 @@ export const onRequestGet: PagesHandler = async ({ env }) => {
       reward_ad_enabled: (map.reward_ad_enabled ?? 'false') === 'true',
       ad_provider: map.ad_provider || 'adsgram',
       adsgram_block_id: map.adsgram_block_id || '',
+      adsgram_block_id_2: map.adsgram_block_id_2 || '',
+      download_ad_count: parseDownloadAdCount(map.download_ad_count),
       monetag_zone_id: map.monetag_zone_id || '',
       richads_pub_id: map.richads_pub_id || '',
       gigapub_id: map.gigapub_id || '',
@@ -54,6 +60,8 @@ export const onRequestGet: PagesHandler = async ({ env }) => {
       reward_ad_enabled: false,
       ad_provider: 'adsgram',
       adsgram_block_id: '',
+      adsgram_block_id_2: '',
+      download_ad_count: 2,
       monetag_zone_id: '',
       richads_pub_id: '',
       gigapub_id: '',

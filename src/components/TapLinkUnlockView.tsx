@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import {
   PublicAppConfig,
+  runSecondaryAd,
   runTapLinkAd,
   shouldTriggerTapLinkAd,
 } from '../lib/adNetworks';
@@ -25,6 +26,7 @@ interface TapLinkMeta {
   code: string;
   title: string;
   destination_host: string;
+  required_ads?: number;
   clicks: number;
   unlocks: number;
 }
@@ -77,6 +79,8 @@ export function TapLinkUnlockView({
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [unlocking, setUnlocking] = useState(false);
+  const [adsWatched, setAdsWatched] = useState(0);
+  const [activeAdStep, setActiveAdStep] = useState(1);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [unlockedUrl, setUnlockedUrl] = useState<string | null>(null);
 
@@ -85,6 +89,8 @@ export function TapLinkUnlockView({
     setLoading(true);
     setLoadError(null);
     setMeta(null);
+    setAdsWatched(0);
+    setActiveAdStep(1);
     setUnlockedUrl(null);
     setStatusMessage(null);
 
@@ -126,6 +132,7 @@ export function TapLinkUnlockView({
   }, [code, tgContext.initData]);
 
   const hasAdGate = shouldTriggerTapLinkAd(appConfig);
+  const requiredAds = hasAdGate ? (meta?.required_ads === 2 ? 2 : 1) : 0;
 
   const handleContinueClick = async () => {
     if (!meta || unlocking) return;
@@ -134,11 +141,24 @@ export function TapLinkUnlockView({
     setUnlocking(true);
 
     try {
-      if (hasAdGate) {
-        const adResult = await runTapLinkAd(appConfig);
-        if (adResult === 'cancelled') {
-          setStatusMessage('Please finish watching the short ad to unlock the destination link.');
-          return;
+      let completedAds = adsWatched;
+      if (hasAdGate && requiredAds > 0) {
+        for (let step = adsWatched + 1; step <= requiredAds; step += 1) {
+          setActiveAdStep(step);
+          const adResult =
+            step === 1 ? await runTapLinkAd(appConfig) : await runSecondaryAd(appConfig);
+          if (adResult === 'cancelled') {
+            setStatusMessage(
+              step > 1
+                ? `Ad ${step - 1} of ${requiredAds} finished! Please watch Ad ${step} of ${requiredAds} to unlock the link.`
+                : requiredAds === 2
+                  ? 'Please finish watching both short ads to unlock the destination link.'
+                  : 'Please finish watching the short ad to unlock the destination link.'
+            );
+            return;
+          }
+          completedAds = step;
+          setAdsWatched(step);
         }
       }
 
@@ -150,6 +170,7 @@ export function TapLinkUnlockView({
           code: meta.code,
           initData: tgContext.initData || '',
           visitor_id: visitorId,
+          ads_completed: hasAdGate ? completedAds : requiredAds,
         }),
       });
 
@@ -274,9 +295,13 @@ export function TapLinkUnlockView({
             ) : (
               <div className="space-y-3">
                 <p className="text-xs text-zinc-400 leading-relaxed">
-                  {hasAdGate
-                    ? 'Watch 1 short sponsored ad to continue straight to the destination link.'
-                    : 'Your link is ready. Tap below to open the verified destination.'}
+                  {!hasAdGate
+                    ? 'Your link is ready. Tap below to open the verified destination.'
+                    : requiredAds === 2
+                      ? adsWatched > 0
+                        ? `Ad ${adsWatched} of ${requiredAds} finished — watch 1 more short ad to open the destination link.`
+                        : 'Watch 2 short sponsored ads to continue straight to the destination link.'
+                      : 'Watch 1 short sponsored ad to continue straight to the destination link.'}
                 </p>
 
                 {statusMessage && (
@@ -294,12 +319,22 @@ export function TapLinkUnlockView({
                   {unlocking ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>{hasAdGate ? 'Loading Short Ad...' : 'Unlocking...'}</span>
+                      <span>
+                        {hasAdGate
+                          ? requiredAds > 1
+                            ? `Loading Ad ${activeAdStep} of ${requiredAds}...`
+                            : 'Loading Short Ad...'
+                          : 'Unlocking...'}
+                      </span>
                     </>
                   ) : hasAdGate ? (
                     <>
                       <Play className="w-4 h-4 fill-current" />
-                      <span>Watch 1 Short Ad &amp; Open Link</span>
+                      <span>
+                        {requiredAds > 1
+                          ? `Watch Ad ${Math.min(requiredAds, adsWatched + 1)} of ${requiredAds} & Open Link`
+                          : 'Watch 1 Short Ad & Open Link'}
+                      </span>
                     </>
                   ) : (
                     <>

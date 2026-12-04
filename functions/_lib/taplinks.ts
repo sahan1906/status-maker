@@ -16,6 +16,7 @@ export interface TapLinkRow {
   creator_label: string;
   clicks: number;
   unlocks: number;
+  required_ads: number;
   created_at: number;
 }
 
@@ -80,10 +81,19 @@ export async function ensureTapLinksTables(db: D1Database): Promise<void> {
         creator_label TEXT NOT NULL DEFAULT 'Mini App',
         clicks INTEGER NOT NULL DEFAULT 0,
         unlocks INTEGER NOT NULL DEFAULT 0,
+        required_ads INTEGER NOT NULL DEFAULT 1,
         created_at INTEGER NOT NULL
       )`
     )
     .run();
+
+  try {
+    await db
+      .prepare('ALTER TABLE taplinks ADD COLUMN required_ads INTEGER NOT NULL DEFAULT 1')
+      .run();
+  } catch {
+    // Column already exists on migrated databases
+  }
 
   await db
     .prepare(
@@ -493,8 +503,10 @@ export async function createTapLinkRecord(params: {
   creatorType: 'app' | 'api';
   creatorRef: string;
   creatorLabel: string;
+  requiredAds?: 1 | 2;
 }): Promise<{ ok: true; row: TapLinkRow } | { ok: false; error: string; status: number }> {
   await ensureTapLinksTables(params.db);
+  const requiredAds: 1 | 2 = params.requiredAds === 2 ? 2 : 1;
 
   let code = params.alias || '';
   if (code) {
@@ -531,8 +543,8 @@ export async function createTapLinkRecord(params: {
 
   await params.db
     .prepare(
-      `INSERT INTO taplinks (id, code, destination_url, title, creator_type, creator_ref, creator_label, clicks, unlocks, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?)`
+      `INSERT INTO taplinks (id, code, destination_url, title, creator_type, creator_ref, creator_label, clicks, unlocks, required_ads, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)`
     )
     .bind(
       id,
@@ -542,6 +554,7 @@ export async function createTapLinkRecord(params: {
       params.creatorType,
       params.creatorRef,
       params.creatorLabel,
+      requiredAds,
       createdAt
     )
     .run();
@@ -558,6 +571,7 @@ export async function createTapLinkRecord(params: {
       creator_label: params.creatorLabel,
       clicks: 0,
       unlocks: 0,
+      required_ads: requiredAds,
       created_at: createdAt,
     },
   };

@@ -35,6 +35,8 @@ export const PUBLIC_SETTING_KEYS = [
   'reward_ad_enabled',
   'ad_provider',
   'adsgram_block_id',
+  'adsgram_block_id_2',
+  'download_ad_count',
   'monetag_zone_id',
   'richads_pub_id',
   'gigapub_id',

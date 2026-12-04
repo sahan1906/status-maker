@@ -25,6 +25,7 @@ import {
   PublicAppConfig,
   runInterstitialAd,
   runRewardedAd,
+  runSecondaryAd,
   shouldTriggerRewardAd,
 } from './lib/adNetworks';
 import {
@@ -123,6 +124,8 @@ export default function App() {
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
   const [awaitingAdConfirm, setAwaitingAdConfirm] = useState(false);
   const [isRunningAd, setIsRunningAd] = useState(false);
+  const [downloadAdsWatched, setDownloadAdsWatched] = useState(0);
+  const [currentDownloadAdStep, setCurrentDownloadAdStep] = useState(1);
   const [isRunningInterstitial, setIsRunningInterstitial] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const hasCompletedExportRef = useRef(false);
@@ -457,6 +460,8 @@ export default function App() {
     }
     setPhotos((prev) => (prev.every((p) => p.isSample) ? makeSampleGallery(tpl) : prev));
     setExportedVideo(null);
+    setDownloadAdsWatched(0);
+    setCurrentDownloadAdStep(1);
     setTelegramSendStatus(null);
     if (openEditor) {
       hasOpenedEditorRef.current = true;
@@ -856,6 +861,8 @@ export default function App() {
       });
 
       setExportedVideo(result);
+      setDownloadAdsWatched(0);
+      setCurrentDownloadAdStep(1);
       hasCompletedExportRef.current = true;
       haptic('success');
       if (!tgContext.isTelegram) {
@@ -871,20 +878,37 @@ export default function App() {
     }
   };
 
+  const requiredDownloadAds = shouldTriggerRewardAd(appConfig)
+    ? appConfig.download_ad_count === 1
+      ? 1
+      : 2
+    : 0;
+
   const handleConfirmWatchAd = async () => {
     setExportError(null);
     setTelegramSendStatus(null);
     haptic('medium');
 
-    if (shouldTriggerRewardAd(appConfig)) {
-      muteAndPauseDomMedia();
-      setIsRunningAd(true);
-      const adResult = await runRewardedAd(appConfig);
-      setIsRunningAd(false);
-      if (adResult === 'cancelled') {
-        setAwaitingAdConfirm(true);
-        setExportError('Please finish watching the short ad to unlock your HD video download.');
-        return;
+    if (requiredDownloadAds > 0) {
+      for (let step = downloadAdsWatched + 1; step <= requiredDownloadAds; step += 1) {
+        setCurrentDownloadAdStep(step);
+        muteAndPauseDomMedia();
+        setIsRunningAd(true);
+        const adResult =
+          step === 1 ? await runRewardedAd(appConfig) : await runSecondaryAd(appConfig);
+        setIsRunningAd(false);
+        if (adResult === 'cancelled') {
+          setAwaitingAdConfirm(true);
+          setExportError(
+            step > 1
+              ? `Ad ${step - 1} of ${requiredDownloadAds} completed! Please finish Ad ${step} of ${requiredDownloadAds} to unlock your HD video download.`
+              : requiredDownloadAds > 1
+                ? `Please finish watching both short ads to unlock your HD video download.`
+                : 'Please finish watching the short ad to unlock your HD video download.'
+          );
+          return;
+        }
+        setDownloadAdsWatched(step);
       }
     }
 
@@ -909,13 +933,14 @@ export default function App() {
     setTelegramSendStatus(null);
     haptic('medium');
 
-    // If AdsGram / rewarded ad is enabled in Admin, show "Watch Ad to Download" prompt first
-    if (shouldTriggerRewardAd(appConfig)) {
+    // If AdsGram / rewarded ad is enabled in Admin, show "Watch Ad(s) to Download" prompt first
+    if (requiredDownloadAds > 0) {
       setAwaitingAdConfirm(true);
       return;
     }
 
     // Otherwise encode & download right away
+    setDownloadAdsWatched(0);
     await runMp4EncodeAndDownload();
   };
 
@@ -1521,11 +1546,14 @@ export default function App() {
         </nav>
       )}
 
-      {/* Download Video Sheet (Watch Ad Prompt → Ad → HD MP4 Auto-Download / Send to Telegram) */}
+      {/* Download Video Sheet (Watch Ad(s) Prompt → Ads → HD MP4 Auto-Download / Send to Telegram) */}
       <DownloadVideoModal
         open={downloadModalOpen}
         templateName={selectedTemplate.name}
         adProviderLabel={activeAdLabel}
+        requiredAds={Math.max(1, requiredDownloadAds)}
+        adsWatched={downloadAdsWatched}
+        currentAdStep={currentDownloadAdStep}
         isTelegram={tgContext.isTelegram}
         awaitingAdConfirm={awaitingAdConfirm}
         isRunningAd={isRunningAd}
@@ -1542,6 +1570,7 @@ export default function App() {
         onDirectDownload={handleDirectDownload}
         onRetry={() => {
           setExportedVideo(null);
+          setDownloadAdsWatched(0);
           handleDownloadVideoClick();
         }}
         onCancelExport={() => exportAbortRef.current?.abort()}

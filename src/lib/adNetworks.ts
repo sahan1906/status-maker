@@ -7,6 +7,8 @@ export interface PublicAppConfig {
   reward_ad_enabled: boolean;
   ad_provider: AdProvider;
   adsgram_block_id: string;
+  adsgram_block_id_2: string;
+  download_ad_count: number;
   monetag_zone_id: string;
   richads_pub_id: string;
   gigapub_id: string;
@@ -30,6 +32,8 @@ export const DEFAULT_APP_CONFIG: PublicAppConfig = {
   reward_ad_enabled: false,
   ad_provider: 'adsgram',
   adsgram_block_id: '',
+  adsgram_block_id_2: '',
+  download_ad_count: 2,
   monetag_zone_id: '',
   richads_pub_id: '',
   gigapub_id: '',
@@ -118,7 +122,7 @@ function getCleanAdsUserId(): string {
 export function getActiveProviderId(config: PublicAppConfig): string {
   switch (config.ad_provider) {
     case 'adsgram':
-      return config.adsgram_block_id.trim();
+      return config.adsgram_block_id.trim() || config.adsgram_block_id_2.trim();
     case 'monetag':
       return config.monetag_zone_id.trim();
     case 'richads':
@@ -358,23 +362,47 @@ export async function testCleanAdsPlacement(
   };
 }
 
+async function runAdsGramBlock(blockId: string): Promise<SingleAdOutcome> {
+  const cleanId = blockId.trim();
+  if (!cleanId) return 'no_fill_or_error';
+  try {
+    if (!window.Adsgram?.init) {
+      await loadExternalScript('https://sad.adsgram.ai/js/sad.min.js');
+    }
+    if (!window.Adsgram?.init) return 'no_fill_or_error';
+    const controller = window.Adsgram.init({ blockId: cleanId });
+    const res = await controller.show();
+    if (res?.done && !res.error) return 'completed';
+    if (res?.error && String(res.description || '').toLowerCase().includes('no')) {
+      return 'no_fill_or_error';
+    }
+    return 'cancelled';
+  } catch (err) {
+    if (err && typeof err === 'object') {
+      const rec = err as Record<string, unknown>;
+      if (isUserClosedReason(rec.reason) || isUserClosedReason(rec.description)) {
+        return 'cancelled';
+      }
+    }
+    return 'no_fill_or_error';
+  }
+}
+
 async function runLegacyProvider(config: PublicAppConfig): Promise<SingleAdOutcome> {
   const providerId = getActiveProviderId(config);
   if (!providerId) return 'no_fill_or_error';
 
   try {
     if (config.ad_provider === 'adsgram') {
-      if (!window.Adsgram?.init) {
-        await loadExternalScript('https://sad.adsgram.ai/js/sad.min.js');
+      const primaryOutcome = await runAdsGramBlock(providerId);
+      if (primaryOutcome !== 'no_fill_or_error') {
+        return primaryOutcome;
       }
-      if (!window.Adsgram?.init) return 'no_fill_or_error';
-      const controller = window.Adsgram.init({ blockId: providerId });
-      const res = await controller.show();
-      if (res?.done && !res.error) return 'completed';
-      if (res?.error && String(res.description || '').toLowerCase().includes('no')) {
-        return 'no_fill_or_error';
+      const secondBlock = config.adsgram_block_id_2.trim();
+      if (secondBlock && secondBlock !== providerId) {
+        return await runAdsGramBlock(secondBlock);
       }
-      return 'cancelled';
+      return 'no_fill_or_error';
     }
 
     if (config.ad_provider === 'monetag') {
@@ -572,6 +600,29 @@ export async function runTapLinkAd(
   }
 
   return 'skipped';
+}
+
+/**
+ * Triggers the 2nd ad slot (prefers AdsGram Block ID 2 if configured, with automatic
+ * fallback to the primary active ad network on no_fill or if Block ID 2 is empty).
+ */
+export async function runSecondaryAd(
+  config: PublicAppConfig
+): Promise<'completed' | 'skipped' | 'cancelled'> {
+  const secondBlockId = config.adsgram_block_id_2.trim();
+  if (secondBlockId) {
+    const outcome = await runAdsGramBlock(secondBlockId);
+    if (outcome === 'completed') {
+      lastAdShownAt = Date.now();
+      return 'completed';
+    }
+    if (outcome === 'cancelled') {
+      return 'cancelled';
+    }
+    // On no_fill_or_error for block 2, fall back gracefully to primary ad slot
+  }
+
+  return runTapLinkAd(config);
 }
 
 export async function fetchPublicAppConfig(): Promise<PublicAppConfig> {

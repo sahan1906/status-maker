@@ -29,6 +29,7 @@ interface LocalTapLink {
   creator_label: string;
   clicks: number;
   unlocks: number;
+  required_ads: 1 | 2;
   created_at: number;
 }
 
@@ -79,6 +80,8 @@ const settingsMap = new Map<string, string>([
   ['reward_ad_enabled', 'false'],
   ['ad_provider', 'adsgram'],
   ['adsgram_block_id', ''],
+  ['adsgram_block_id_2', ''],
+  ['download_ad_count', '2'],
   ['monetag_zone_id', ''],
   ['richads_pub_id', ''],
   ['gigapub_id', ''],
@@ -107,6 +110,8 @@ const PUBLIC_KEYS = [
   'reward_ad_enabled',
   'ad_provider',
   'adsgram_block_id',
+  'adsgram_block_id_2',
+  'download_ad_count',
   'monetag_zone_id',
   'richads_pub_id',
   'gigapub_id',
@@ -224,6 +229,8 @@ async function startServer() {
       } else if (key === 'shorts_ad_every_n') {
         const parsed = Number.parseInt(val || '1', 10);
         out[key] = Number.isFinite(parsed) ? Math.max(1, Math.min(10, parsed)) : 1;
+      } else if (key === 'download_ad_count') {
+        out[key] = val === '1' ? 1 : 2;
       } else {
         out[key] = val;
       }
@@ -320,6 +327,8 @@ async function startServer() {
       reward_ad_enabled: settingsMap.get('reward_ad_enabled') === 'true',
       ad_provider: settingsMap.get('ad_provider') || 'adsgram',
       adsgram_block_id: settingsMap.get('adsgram_block_id') || '',
+      adsgram_block_id_2: settingsMap.get('adsgram_block_id_2') || '',
+      download_ad_count: settingsMap.get('download_ad_count') === '1' ? 1 : 2,
       monetag_zone_id: settingsMap.get('monetag_zone_id') || '',
       richads_pub_id: settingsMap.get('richads_pub_id') || '',
       gigapub_id: settingsMap.get('gigapub_id') || '',
@@ -361,6 +370,10 @@ async function startServer() {
       if (key === 'shorts_ad_every_n') {
         const n = Number.parseInt(String(raw ?? '1'), 10);
         settingsMap.set(key, String(Number.isFinite(n) ? Math.max(1, Math.min(10, n)) : 1));
+        continue;
+      }
+      if (key === 'download_ad_count') {
+        settingsMap.set(key, String(raw) === '1' || Number(raw) === 1 ? '1' : '2');
         continue;
       }
       if (key === 'ad_provider') {
@@ -628,6 +641,7 @@ async function startServer() {
           destination_host: new URL(row.destination_url).hostname.replace(/^www\./, ''),
           clicks: row.clicks,
           unlocks: row.unlocks,
+          required_ads: row.required_ads,
           created_at: new Date(row.created_at).toISOString(),
           ...buildTlUrls(row.code, origin),
         },
@@ -669,6 +683,7 @@ async function startServer() {
         destination_host: new URL(row.destination_url).hostname.replace(/^www\./, ''),
         clicks: row.clicks,
         unlocks: row.unlocks,
+        required_ads: row.required_ads,
         created_at: new Date(row.created_at).toISOString(),
         ...buildTlUrls(row.code, origin),
       }));
@@ -701,6 +716,7 @@ async function startServer() {
         ? req.body.title.replace(/\s+/g, ' ').trim().slice(0, 90)
         : checked.host;
     const creatorRef = typeof req.body?.creator_ref === 'string' ? req.body.creator_ref.trim().slice(0, 64) : '';
+    const requiredAds: 1 | 2 = Number(req.body?.required_ads) === 2 ? 2 : 1;
     const row: LocalTapLink = {
       id: `tl_${Date.now().toString(36)}_${genTlCode(5)}`,
       code,
@@ -711,6 +727,7 @@ async function startServer() {
       creator_label: creatorRef ? `User ${creatorRef}` : 'Mini App',
       clicks: 0,
       unlocks: 0,
+      required_ads: requiredAds,
       created_at: Date.now(),
     };
     tapLinksMap.set(code, row);
@@ -724,6 +741,7 @@ async function startServer() {
         destination_host: checked.host,
         clicks: 0,
         unlocks: 0,
+        required_ads: requiredAds,
         created_at: new Date(row.created_at).toISOString(),
         ...buildTlUrls(row.code, origin),
       },
@@ -737,17 +755,26 @@ async function startServer() {
       res.status(404).json({ error: 'TapLink not found.' });
       return;
     }
-    row.unlocks += 1;
+    const adsCompleted = Number.isFinite(Number(req.body?.ads_completed)) ? Math.floor(Number(req.body?.ads_completed)) : 1;
+    if (row.required_ads === 2 && adsCompleted < 2) {
+      res.status(400).json({ error: 'Please watch both short ads to unlock this link.' });
+      return;
+    }
+    row.unlocks += row.required_ads;
     const rawVis = String(req.body?.visitor_id || req.headers['x-visitor-id'] || '').trim();
     const visKey = rawVis
       ? `web_${sha256Node(rawVis).slice(0, 16)}`
       : `fp_${sha256Node(`${req.ip || 'local'}|${req.headers['user-agent'] || ''}`).slice(0, 16)}`;
     tapLinkEvents.push({ code: row.code, event_type: 'unlock', visitor_key: visKey, created_at: Date.now() });
+    if (row.required_ads === 2) {
+      tapLinkEvents.push({ code: row.code, event_type: 'unlock', visitor_key: visKey, created_at: Date.now() });
+    }
     res.json({
       ok: true,
       code: row.code,
       title: row.title,
       destination_url: row.destination_url,
+      required_ads: row.required_ads,
       unlocks: row.unlocks,
     });
   });
@@ -908,13 +935,14 @@ async function startServer() {
         destination_host: new URL(row.destination_url).hostname.replace(/^www\./, ''),
         clicks: row.clicks,
         unlocks: row.unlocks,
+        required_ads: row.required_ads,
         created_at: new Date(row.created_at).toISOString(),
         ...buildTlUrls(row.code, origin),
       }));
     res.json({ ok: true, partner: auth.key.name, daily_limit: auth.key.daily_limit, total: own.length, links: own });
   });
 
-  app.post('/api/v1/taplinks/shorten', (req, res) => {
+  const handleV1ShortenLocal = (requiredAds: 1 | 2) => (req: Request, res: Response) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     const auth = verifyDevKeyLocal(req);
     if (!auth.ok) {
@@ -943,6 +971,7 @@ async function startServer() {
       creator_label: `API · ${auth.key.name}`,
       clicks: 0,
       unlocks: 0,
+      required_ads: requiredAds,
       created_at: Date.now(),
     };
     tapLinksMap.set(code, row);
@@ -953,12 +982,13 @@ async function startServer() {
       code: row.code,
       title: row.title,
       destination_url: row.destination_url,
+      required_ads: requiredAds,
       ...buildTlUrls(row.code, origin),
       created_at: new Date(row.created_at).toISOString(),
     });
-  });
+  };
 
-  app.post('/api/v1/taplinks/bulk', (req, res) => {
+  const handleV1BulkLocal = (requiredAds: 1 | 2) => (req: Request, res: Response) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     const auth = verifyDevKeyLocal(req);
     if (!auth.ok) {
@@ -992,18 +1022,39 @@ async function startServer() {
         creator_label: `API · ${auth.key.name}`,
         clicks: 0,
         unlocks: 0,
+        required_ads: requiredAds,
         created_at: Date.now(),
       };
       tapLinksMap.set(code, row);
       created += 1;
-      results.push({ index: i, ok: true, code, title: row.title, destination_url: row.destination_url, ...buildTlUrls(code, origin) });
+      results.push({
+        index: i,
+        ok: true,
+        code,
+        title: row.title,
+        destination_url: row.destination_url,
+        required_ads: requiredAds,
+        ...buildTlUrls(code, origin),
+      });
     });
     if (created > 0) {
       auth.key.links_created += created;
       auth.key.last_used_at = Date.now();
     }
-    res.status(created > 0 ? 201 : 400).json({ ok: true, total_requested: rawItems.length, created, failed: rawItems.length - created, results });
-  });
+    res.status(created > 0 ? 201 : 400).json({
+      ok: true,
+      required_ads: requiredAds,
+      total_requested: rawItems.length,
+      created,
+      failed: rawItems.length - created,
+      results,
+    });
+  };
+
+  app.post('/api/v1/taplinks/shorten', handleV1ShortenLocal(1));
+  app.post('/api/v1/taplinks/bulk', handleV1BulkLocal(1));
+  app.post('/api/v1/taplinks/shorten-2x', handleV1ShortenLocal(2));
+  app.post('/api/v1/taplinks/bulk-2x', handleV1BulkLocal(2));
 
   // Protected Admin TapLinks, Developer API Keys & Payouts
   app.get('/api/admin/taplinks', requireAdmin, (req, res) => {
@@ -1077,6 +1128,7 @@ async function startServer() {
         creator_label: row.creator_label,
         clicks: row.clicks,
         unlocks: row.unlocks,
+        required_ads: row.required_ads,
         created_at: new Date(row.created_at).toISOString(),
         ...buildTlUrls(row.code, origin),
       })),

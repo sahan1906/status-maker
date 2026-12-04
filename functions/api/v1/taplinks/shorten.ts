@@ -46,6 +46,7 @@ export const onRequestPost: PagesHandler = async ({ request, env }) => {
     creatorType: 'api',
     creatorRef: auth.keyRow.id,
     creatorLabel: `API · ${auth.keyRow.name}`,
+    requiredAds: 1,
   });
 
   if (!created.ok) {
@@ -74,6 +75,7 @@ export const onRequestPost: PagesHandler = async ({ request, env }) => {
       code: created.row.code,
       title: created.row.title,
       destination_url: created.row.destination_url,
+      required_ads: 1,
       ...urls,
       created_at: new Date(created.row.created_at).toISOString(),
     },
